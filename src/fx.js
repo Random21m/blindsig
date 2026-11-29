@@ -9,10 +9,10 @@ export const motionOn = () => st().motion !== false && !reduced();
 
 /* ---------------- sound ---------------- */
 let ctx = null, out = null, born = 0;
-// iPhone: "ambient" mixes with music but stays quiet while the ring switch is on silent;
+// iPhone: "ambient" mixes with music without hijacking Now Playing / Apple Music;
 // "playback" (the Play on silent setting) is heard even on silent, like a video would be.
 const sessionType = () => (st().soundsOnSilent ? 'playback' : 'ambient');
-export function setSession() { try { if (navigator.audioSession) navigator.audioSession.type = sessionType(); } catch {} }
+export function setSession() { try { if (navigator.audioSession && st().sounds !== false) navigator.audioSession.type = sessionType(); } catch {} }
 function fresh() {
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return null;
@@ -50,9 +50,6 @@ const unlock = (e) => {
   if (!a) return;
   try { a.resume().catch(() => {}); const src = a.createBufferSource(); src.buffer = a.createBuffer(1, 1, 22050); src.connect(a.destination); src.start(0); unlocked = everUnlocked = true; } catch {}
 };
-// the backup elements need their own first start inside a tap
-addEventListener('touchend', (e) => { if (e.isTrusted && st().sounds !== false) primeBackup(); }, { capture: true, passive: true });
-addEventListener('click', (e) => { if (e.isTrusted && st().sounds !== false) primeBackup(); }, { capture: true, passive: true });
 for (const ev of ['touchend', 'click', 'keydown']) addEventListener(ev, unlock, { capture: true, passive: true });
 document.addEventListener('visibilitychange', () => {
   if (!ctx) return;
@@ -81,70 +78,15 @@ const SOUNDS = {
   // money leaving: a short warm pop, then a soft higher note (G5, then D6 with a faint octave)
   sent: (a) => { note(a, { f: 784, dur: 0.08, vol: 0.14, type: 'triangle', att: 0.005 }); note(a, { f: 1174.7, at: 0.06, dur: 0.38, vol: 0.11, att: 0.01 }); note(a, { f: 2349.3, at: 0.06, dur: 0.2, vol: 0.015 }); },
 };
-/* backup player: the same sounds pre-rendered to tiny WAV files and played with <audio>.
-   iPhone sometimes leaves Web Audio "interrupted" after the app was in the background, and a new
-   context can't start until the next tap. <audio> elements that were started once inside a tap
-   can play later without one, so they cover that gap. */
-const backup = {};
-let lastEngine = '';
-function wav(buf) {
-  const d = buf.getChannelData(0), n = d.length, b = new DataView(new ArrayBuffer(44 + n * 2));
-  const w = (o, s) => { for (let i = 0; i < s.length; i++) b.setUint8(o + i, s.charCodeAt(i)); };
-  w(0, 'RIFF'); b.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true);
-  b.setUint32(24, buf.sampleRate, true); b.setUint32(28, buf.sampleRate * 2, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true); w(36, 'data'); b.setUint32(40, n * 2, true);
-  for (let i = 0; i < n; i++) b.setInt16(44 + i * 2, Math.max(-1, Math.min(1, d[i])) * 32767, true);
-  return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
-}
-async function renderBackup() {
-  const OC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-  if (!OC || typeof Audio === 'undefined') return;
-  for (const kind of ['received', 'sent']) {
-    try {
-      const oc = new OC(1, Math.round(44100 * 0.7), 44100);
-      const lim = oc.createDynamicsCompressor(); lim.threshold.value = -6; lim.knee.value = 6; lim.ratio.value = 12; lim.attack.value = 0.002; lim.release.value = 0.12;
-      const g = oc.createGain(); g.gain.value = 2.6; g.connect(lim); lim.connect(oc.destination);
-      const keep = out; out = g; try { SOUNDS[kind](oc); } finally { out = keep; }
-      // each element starts on a silent clip; the real sound goes in after its first start in a tap
-      const el = new Audio(silentUrl()); el.preload = 'auto'; el._real = wav(await oc.startRendering());
-      backup[kind] = el;
-    } catch {}
-  }
-}
-renderBackup();
-let silent = null;
-function silentUrl() {
-  if (!silent) { const OCx = window.OfflineAudioContext || window.webkitOfflineAudioContext; const buf = new OCx(1, 2205, 44100).createBuffer(1, 2205, 44100); silent = wav(buf); }
-  return silent;
-}
-// start each backup element once inside a real tap, on its silent clip, so it may play later
-// without a tap. Only then is the real sound loaded into it: nothing audible can leak out of the
-// priming (a muted start isn't reliably silent on iPhone, and could be heard on the PIN screen).
-function primeBackup() {
-  for (const el of Object.values(backup)) {
-    if (el._ok || el._priming) continue;
-    try {
-      el._priming = true;
-      const pr = el.play();
-      (pr?.then ? pr : Promise.resolve()).then(() => { el.pause(); el.src = el._real; el.load(); el._ok = true; }).catch(() => {}).finally(() => { el._priming = false; });
-    } catch { el._priming = false; }
-  }
-}
-function playBackup(kind) {
-  const el = backup[kind];
-  if (!el || !el._ok) return false;
-  try { el.currentTime = 0; el.play()?.catch?.(() => {}); lastEngine = 'backup'; return true; } catch { return false; }
-}
 export function play(kind) {
   if (st().sounds === false) return;
   if (kind !== 'received' && kind !== 'sent') return; // sound only when money arrives or leaves
   try {
-    // iPhone: the pre-rendered <audio> sounds are the steadier path there (Web Audio can go quiet
-    // after the app was in the background), so use them first once they're ready
-    if (isIOS && playBackup(kind)) return;
+    // Pure Web Audio only (no HTML5 <audio> elements, which hijack iOS Now Playing / Apple Music)
     const a = audio();
-    if (a && a.state === 'running') { SOUNDS[kind]?.(a); lastEngine = 'web audio'; return; }
-    if (playBackup(kind)) return;
-    if (a && a.state !== 'closed') { SOUNDS[kind]?.(a); lastEngine = 'web audio (waking)'; } // plays as soon as it wakes
+    if (!a || a.state === 'closed') return;
+    if (a.state === 'running') { SOUNDS[kind]?.(a); return; }
+    a.resume().then(() => { if (a.state === 'running') SOUNDS[kind]?.(a); }).catch(() => {});
   } catch {}
 }
 
