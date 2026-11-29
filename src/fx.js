@@ -8,11 +8,29 @@ const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 export const motionOn = () => st().motion !== false && !reduced();
 
 /* ---------------- sound ---------------- */
-let ctx = null, out = null, born = 0;
-// iPhone: "ambient" mixes with music without hijacking Now Playing / Apple Music;
+let ctx = null, out = null, born = 0, idleTimer = null;
+// iPhone: "ambient" mixes with music without hijacking Now Playing / Lock Screen;
 // "playback" (the Play on silent setting) is heard even on silent, like a video would be.
 const sessionType = () => (st().soundsOnSilent ? 'playback' : 'ambient');
-export function setSession() { try { if (navigator.audioSession && st().sounds !== false) navigator.audioSession.type = sessionType(); } catch {} }
+export function setSession(type = sessionType()) {
+  try { if (navigator.audioSession && st().sounds !== false) navigator.audioSession.type = type; } catch {}
+}
+function stopSession() {
+  clearTimeout(idleTimer); idleTimer = null;
+  if (ctx) { try { ctx.close(); } catch {} ctx = null; out = null; }
+  unlocked = false;
+  try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch {}
+}
+function suspendSoon(ms = 750) {
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    idleTimer = null;
+    if (ctx && ctx.state === 'running') {
+      try { ctx.suspend().catch(() => {}); } catch {}
+    }
+    try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch {}
+  }, ms);
+}
 function fresh() {
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return null;
@@ -29,33 +47,39 @@ function fresh() {
 }
 function audio() {
   if (!ctx || ctx.state === 'closed') return fresh();
+  setSession();
   if (ctx.state !== 'running') ctx.resume().catch(() => {}); // "suspended", or iPhone's "interrupted"
   return ctx;
 }
 // Browsers only allow audio after a tap. iPhone only counts touchend/click (not pointerdown) and
-// needs a sound actually started inside that tap, so play one silent sample to unlock it.
-// After the app was in the background (paying from another app, a call, the lock screen) iPhone
-// leaves the context "interrupted" and a plain resume often never comes back, so on the next tap
-// a stuck context is replaced with a new one, created inside the tap.
+// needs a sound actually started inside that tap, so play one silent sample to unlock it — then
+// immediately suspend so iOS never pins a "Now Playing" widget to the Lock Screen.
 let unlocked = false, everUnlocked = false;
 const unlock = (e) => {
   // only real taps count: the haptic trick clicks a hidden switch, and that synthetic click must
   // never replace the audio context (a context made outside a tap stays silent on iPhone)
   if (!e.isTrusted || st().sounds === false) return;
-  if (ctx && ctx.state === 'running' && unlocked) return;
-  // a context made in this tap or just before is still starting up (iPhone switches it to running
-  // a moment later), so wake it rather than replacing it. Only one that stays stuck is replaced.
+  if (ctx && ctx.state !== 'closed' && unlocked) return;
   const starting = ctx && Date.now() - born < 2000;
-  const a = !ctx || ctx.state === 'closed' ? fresh() : ctx.state === 'running' || !everUnlocked || starting ? audio() : fresh();
+  const a = !ctx || ctx.state === 'closed' ? fresh() : ctx.state === 'running' || ctx.state === 'suspended' || !everUnlocked || starting ? audio() : fresh();
   if (!a) return;
-  try { a.resume().catch(() => {}); const src = a.createBufferSource(); src.buffer = a.createBuffer(1, 1, 22050); src.connect(a.destination); src.start(0); unlocked = everUnlocked = true; } catch {}
+  try {
+    a.resume().catch(() => {});
+    const src = a.createBufferSource();
+    src.buffer = a.createBuffer(1, 1, 22050);
+    src.connect(a.destination);
+    src.start(0);
+    unlocked = everUnlocked = true;
+    suspendSoon(60);
+  } catch {}
 };
 for (const ev of ['touchend', 'click', 'keydown']) addEventListener(ev, unlock, { capture: true, passive: true });
 document.addEventListener('visibilitychange', () => {
-  if (!ctx) return;
-  if (document.hidden) unlocked = false; // check again on the first tap after coming back
-  else ctx.resume().catch(() => {});
+  // Closing the AudioContext on background/lock tears down iOS's audio session completely
+  // so no Now Playing widget ever lingers on the Lock Screen.
+  if (document.hidden) stopSession();
 });
+addEventListener('pagehide', stopSession);
 
 // one soft note: frequency glide, quick attack, smooth decay
 function note(a, { f, f2 = f, at = 0, dur = 0.16, vol = 0.16, type = 'sine', lp = 0, att = 0.012 }) {
@@ -82,11 +106,11 @@ export function play(kind) {
   if (st().sounds === false) return;
   if (kind !== 'received' && kind !== 'sent') return; // sound only when money arrives or leaves
   try {
-    // Pure Web Audio only (no HTML5 <audio> elements, which hijack iOS Now Playing / Apple Music)
+    // Pure Web Audio only; auto-suspend right after the coin sound finishes so iOS never shows Now Playing
     const a = audio();
     if (!a || a.state === 'closed') return;
-    if (a.state === 'running') { SOUNDS[kind]?.(a); return; }
-    a.resume().then(() => { if (a.state === 'running') SOUNDS[kind]?.(a); }).catch(() => {});
+    if (a.state === 'running') { SOUNDS[kind]?.(a); suspendSoon(750); return; }
+    a.resume().then(() => { if (a.state === 'running') { SOUNDS[kind]?.(a); suspendSoon(750); } }).catch(() => {});
   } catch {}
 }
 
