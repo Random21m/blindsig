@@ -36,7 +36,7 @@ async function fetchLive(sg) {
   const rs = N.relays();
   const [tok, del, wal] = await Promise.all([
     N.pool.querySync(rs, { kinds: [7375], authors: [sg.pubkey] }, { maxWait: 6000 }),
-    N.pool.querySync(rs, { kinds: [5], authors: [sg.pubkey], '#k': ['7375'] }, { maxWait: 6000 }),
+    N.pool.querySync(rs, { kinds: [5], authors: [sg.pubkey] }, { maxWait: 6000 }),
     N.pool.querySync(rs, { kinds: [17375], authors: [sg.pubkey] }, { maxWait: 6000 }),
   ]);
   const gone = new Set();
@@ -55,12 +55,20 @@ async function fetchLive(sg) {
 }
 async function readWallet(sg, ev) {
   if (!ev) return null;
+  // Never swallow decryption failures on an existing kind: 17375 wallet event: otherwise doSync()
+  // would publish a replacement wallet event and overwrite the user's NIP-61 nutzap private key.
   let tags = [];
-  try { tags = JSON.parse(await sg.dec(ev.content)); } catch {}
-  if (!Array.isArray(tags)) tags = [];
+  if (ev.content) {
+    let raw;
+    try { raw = await sg.dec(ev.content); }
+    catch { throw new Error('Could not decrypt your existing Nostr wallet event; sync aborted to protect your keys.'); }
+    try { tags = JSON.parse(raw); } catch { throw new Error('Existing Nostr wallet event is unreadable; sync aborted.'); }
+    if (!Array.isArray(tags)) tags = [];
+  }
   const all = [...tags, ...ev.tags];
+  const pk = (all.find((t) => t[0] === 'privkey') || [])[1] || '';
   return {
-    privkey: (all.find((t) => t[0] === 'privkey') || [])[1] || '',
+    privkey: /^[0-9a-f]{64}$/i.test(pk) ? pk.toLowerCase() : '',
     mints: [...new Set(all.filter((t) => t[0] === 'mint' && t[1]).map((t) => normUrl(t[1])))],
   };
 }
@@ -73,15 +81,20 @@ async function publishWallet(sg, remote) {
   await N.publish(await sg.sign({ kind: 17375, created_at: now(), tags: [], content }));
 }
 // replace the events for one mint+unit with what this wallet holds now
-async function publishKey(sg, key, oldIds) {
+async function publishKey(sg, key, oldIds, genAtStart) {
   const [url, unit] = split(key);
   const proofs = getProofs(url, unit);
   const ids = [];
+  const totalChunks = Math.ceil(proofs.length / CHUNK);
   for (let i = 0; i < proofs.length; i += CHUNK) {
-    const content = await sg.enc(JSON.stringify({ mint: url, unit, proofs: proofs.slice(i, i + CHUNK).map(plain), del: oldIds }));
+    if (genAtStart !== signerGen) return;
+    const isLast = (i / CHUNK) === totalChunks - 1;
+    // Only mark oldIds deleted in the final chunk so a mid-upload failure never hides old events
+    const content = await sg.enc(JSON.stringify({ mint: url, unit, proofs: proofs.slice(i, i + CHUNK).map(plain), del: isLast ? oldIds : [] }));
     const ev = await N.publish(await sg.sign({ kind: 7375, created_at: now(), tags: [], content }));
     ids.push(ev.id);
   }
+  if (genAtStart !== signerGen) return;
   if (oldIds.length) {
     await N.publish(await sg.sign({ kind: 5, created_at: now(), content: '', tags: [...oldIds.map((id) => ['e', id]), ['k', '7375']] })).catch(() => {});
   }
@@ -97,19 +110,24 @@ async function publishKey(sg, key, oldIds) {
 }
 
 /* ---------------- sync ---------------- */
-let running = null;
+let opLock = null; // unified lock shared by sync() and push() so they never race or delete each other's events
+let signerGen = 0;
 // full sync: take in what other apps changed, then publish what this wallet holds
 export function sync() {
   if (!W.enabled) return Promise.resolve(null);
-  if (running) return running;
-  running = doSync().finally(() => { running = null; });
-  return running;
+  if (opLock) return opLock;
+  const gen = signerGen;
+  opLock = doSync(gen).finally(() => { opLock = null; });
+  return opLock;
 }
-async function doSync() {
+async function doSync(gen) {
   const sg = await N.signer();
+  if (gen !== signerGen) return null;
   if (!sg.enc) throw new Error('this signer can’t encrypt wallet data');
   const { live, wallet } = await fetchLive(sg);
+  if (gen !== signerGen) return null;
   const remote = await readWallet(sg, wallet);
+  if (gen !== signerGen) return null;
   // another app made the wallet first: use its nutzap key too, so nutzaps to either still arrive
   if (remote && remote.privkey && !S.p2pk.some((k) => k.priv === remote.privkey)) {
     const k = C.newP2pkKey(remote.privkey);
@@ -122,48 +140,58 @@ async function doSync() {
   const report = { added: 0, spent: 0, skipped: [] };
   const keys = new Set([...Object.keys(byKey), ...localKeys(), ...Object.keys(W.events)]);
   for (const key of keys) {
+    if (gen !== signerGen) return null;
     const [url, unit] = split(key);
     const evs = byKey[key] || [];
     const liveIds = new Set(evs.map((e) => e.id));
     const mine = W.events[key] || [];
     const taken = mine.some((id) => !liveIds.has(id)); // someone else replaced our events
-    const local = getProofs(url, unit), have = new Set(local.map((p) => p.secret));
-    const remoteProofs = new Map();
-    for (const e of evs) for (const p of e.proofs) if (p && p.secret) remoteProofs.set(p.secret, p);
-    const foreign = [...remoteProofs.values()].filter((p) => !have.has(p.secret));
     const others = evs.some((e) => !mine.includes(e.id)); // events another app wrote
     try {
-      if (foreign.length || taken || others) {
-        if (!mintOf(url)) await C.addMint(url);
-        const w = await C.walletFor(url, unit);
-        if (foreign.length) {
-          const g = await w.groupProofsByState(normalizeProofAmounts(foreign));
-          if (g.pending.length) { report.skipped.push(key); continue; } // in flight elsewhere: wait
-          if (g.unspent.length) {
-            addProofs(url, g.unspent, unit);
-            const amt = sum(g.unspent); report.added += unit === 'sat' ? amt : 0;
-            C.H({ kind: 'ecash-in', amount: amt, unit, mint: url, status: 'done', memo: 'from your Nostr wallet', sync: true });
+      await C.withProofLock(url, unit, async () => {
+        if (gen !== signerGen) return;
+        const local = getProofs(url, unit), have = new Set(local.map((p) => p.secret));
+        const remoteProofs = new Map();
+        for (const e of evs) for (const p of e.proofs) if (p && p.secret) remoteProofs.set(p.secret, p);
+        const foreign = [...remoteProofs.values()].filter((p) => !have.has(p.secret));
+        let hasPending = false;
+        if (foreign.length || taken || others) {
+          if (!mintOf(url)) await C.addMint(url);
+          const w = await C.walletFor(url, unit);
+          if (foreign.length) {
+            const g = await w.groupProofsByState(normalizeProofAmounts(foreign));
+            if (g.pending.length) { report.skipped.push(key); return; } // in flight elsewhere: wait
+            if (g.unspent.length) {
+              addProofs(url, g.unspent, unit);
+              const amt = sum(g.unspent); report.added += unit === 'sat' ? amt : 0;
+              C.H({ kind: 'ecash-in', amount: amt, unit, mint: url, status: 'done', memo: 'from your Nostr wallet', sync: true });
+            }
+          }
+          // another app has been at this mint's ecash: whatever it spent is gone here too
+          const held = getProofs(url, unit);
+          if (held.length) {
+            const g = await w.groupProofsByState(held);
+            if (g.pending.length) hasPending = true;
+            if (g.spent.length) {
+              const sp = new Set(g.spent.map((p) => p.secret));
+              // Re-read LIVE proofs so concurrent receives/change are never overwritten by stale `held`
+              const liveCur = getProofs(url, unit);
+              setProofs(url, liveCur.filter((p) => !sp.has(p.secret)), unit);
+              const amt = sum(g.spent); report.spent += unit === 'sat' ? amt : 0;
+              C.H({ kind: 'ecash-out', amount: amt, unit, mint: url, status: 'done', memo: 'spent in another Nostr app', sync: true });
+            }
           }
         }
-        // another app has been at this mint's ecash: whatever it spent is gone here too
-        const held = getProofs(url, unit);
-        if (held.length) {
-          const g = await w.groupProofsByState(held);
-          if (g.spent.length) {
-            const sp = new Set(g.spent.map((p) => p.secret));
-            setProofs(url, held.filter((p) => !sp.has(p.secret)), unit);
-            const amt = sum(g.spent); report.spent += unit === 'sat' ? amt : 0;
-            C.H({ kind: 'ecash-out', amount: amt, unit, mint: url, status: 'done', memo: 'spent in another Nostr app', sync: true });
-          }
-        }
-      }
-      const cur = fingerprint(getProofs(url, unit));
-      if (others || taken || W.sig[key] !== cur) await publishKey(sg, key, evs.map((e) => e.id));
+        if (hasPending) { report.skipped.push(key); return; }
+        const cur = fingerprint(getProofs(url, unit));
+        if (others || taken || W.sig[key] !== cur) await publishKey(sg, key, evs.map((e) => e.id), gen);
+      });
     } catch (e) {
       console.warn('nip60', key, e);
       report.skipped.push(key);
     }
   }
+  if (gen !== signerGen) return null;
   if (!wallet || !remote || !remote.privkey || W.mintsSig !== S.mints.map((m) => m.url).join()) {
     await publishWallet(sg, remote);
     W.mintsSig = S.mints.map((m) => m.url).join();
@@ -173,16 +201,19 @@ async function doSync() {
   return report;
 }
 // light check between syncs: publish any mint+unit whose ecash changed here
-let pushing = null;
 export function push() {
-  if (!W.enabled || running || pushing) return pushing || running;
+  if (!W.enabled || opLock) return opLock;
   const dirty = [...new Set([...localKeys(), ...Object.keys(W.events)])].filter((key) => { const [u, n] = split(key); return W.sig[key] !== fingerprint(getProofs(u, n)); });
   if (!dirty.length) return null;
-  pushing = (async () => {
+  const gen = signerGen;
+  opLock = (async () => {
     const sg = await N.signer();
-    for (const key of dirty) await publishKey(sg, key, W.events[key] || []);
-  })().catch((e) => { W.lastError = e.message || String(e); save(); }).finally(() => { pushing = null; });
-  return pushing;
+    for (const key of dirty) {
+      if (gen !== signerGen) return;
+      await publishKey(sg, key, W.events[key] || [], gen);
+    }
+  })().catch((e) => { W.lastError = e.message || String(e); save(); }).finally(() => { opLock = null; });
+  return opLock;
 }
 
 /* ---------------- on / off ---------------- */
@@ -215,5 +246,5 @@ export async function enable(on) {
 }
 N.onLifecycle(() => start(), () => stop());
 // a different nostr key means a different wallet on the relays: start over with it
-N.on('signer', () => { if (!W.enabled) return; W.events = {}; W.sig = {}; W.bal = {}; W.mintsSig = ''; save(); start(); });
+N.on('signer', () => { signerGen++; opLock = null; if (!W.enabled) return; W.events = {}; W.sig = {}; W.bal = {}; W.mintsSig = ''; save(); start(); });
 export const summary = () => ({ total: Object.entries(W.bal).filter(([k]) => k.endsWith('|sat')).reduce((t, [, v]) => t + v, 0), events: Object.values(W.events).flat().length, fmt });

@@ -78,10 +78,12 @@ export function pinPad(root, { len = 6, title, sub = '', onPin, extra = '', lenS
   return { setMsg: msg, get len() { return len; } };
 }
 
-let overlay = null;
+let overlay = null, overlayMode = null, pendingCancel = null;
 // opts: { title, sub, cancel } — cancel: a Cancel button instead of "Forgot PIN?" (for confirming a send)
 function show(onDone, opts = {}) {
   const info = pinInfo() || { len: 6 };
+  overlayMode = opts.cancel ? 'auth' : 'lock';
+  pendingCancel = opts.cancel || null;
   overlay = document.getElementById('pinLock') || document.createElement('div');
   overlay.id = 'pinLock'; overlay.setAttribute('role', 'dialog'); overlay.setAttribute('aria-modal', 'true'); overlay.setAttribute('aria-labelledby', 'plT');
   overlay.hidden = false;
@@ -126,6 +128,7 @@ function hide() {
   if (!overlay) return;
   document.removeEventListener('keydown', overlay.querySelector('.plbox')?._key);
   overlay.hidden = true; overlay.innerHTML = '';
+  overlayMode = null; pendingCancel = null;
   const [a, b] = overlay._prev || [false, false]; overlay._prev = null;
   const back = overlay._focus; overlay._focus = null;
   const app = document.querySelector('.app'), sh = document.getElementById('sheet');
@@ -159,12 +162,19 @@ export async function coldUnlock(pub) {
   I18N.startObserver();
   await new Promise((done) => show(async (pin) => { const ok = await unlock(pin); if (ok) setTimeout(done, 0); return ok; }));
 }
-// lock again while the app is running (the wallet stays loaded in memory underneath)
+// lock again while the app is running: always reload after flushing so plaintext secrets & AES key
+// are wiped from RAM (and any open authorize() confirmation dialog cannot bypass the lock screen)
+let relocking = false;
 export function relock() {
-  if (isShowing() || !pinInfo()) return;
-  // with a decoy PIN, locking starts over from a cold start, so either PIN can open its own wallet
-  if (decoyOn()) { flushSave().then(() => location.reload()); return; }
-  show(async (pin) => !!(await checkPin(pin)));
+  if (!pinInfo() || relocking) return;
+  if (isShowing() && overlayMode === 'lock') return;
+  if (isShowing() && overlayMode === 'auth') {
+    const cancel = pendingCancel;
+    hide();
+    if (cancel) cancel();
+  }
+  relocking = true;
+  flushSave().finally(() => location.reload());
 }
 // confirm a big send: PIN pad (or Face ID) over the current screen, which stays as it was underneath.
 // Resolves true when confirmed (or when no PIN is set), false when cancelled.

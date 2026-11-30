@@ -24,8 +24,18 @@ self.addEventListener('fetch', (e) => {
 
   if (url.origin !== self.location.origin) return; // mints: straight to network
 
+  // Serve cached shell index.html first so HTML and app.js stay version-locked and bearer tokens in
+  // ?token= / ?share_text= query strings NEVER leave the device to hit origin/CDN access logs.
   if (req.mode === 'navigate') {
-    e.respondWith(fetch(req).catch(() => caches.match('./index.html')));
+    e.respondWith(
+      caches.open('shell-' + VERSION).then((c) =>
+        c.match('./index.html').then((hit) =>
+          hit || fetch(new Request('./index.html', { cache: 'no-cache' }))
+            .then((r) => (r.ok ? r : caches.match('./index.html').then((fb) => fb || r)))
+            .catch(() => caches.match('./index.html'))
+        )
+      )
+    );
     return;
   }
   e.respondWith(caches.match(req, { ignoreSearch: true }).then((hit) => hit || fetch(req).then((r) => {

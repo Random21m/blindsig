@@ -139,13 +139,25 @@ function bindKeypads(b) {
 const readAmt = (b, id = 'amt') => { const i = $('#' + id, b); return toBase(i.value, i.dataset.unit); };
 
 /* ================= home ================= */
-const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const safeUrl = (u) => { const s = String(u || '').trim(); return /^https?:\/\//i.test(s) ? s : ''; };
+const safeDecode = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
 let shownBal = null;
 function scramble(el, txt) {
-  if (reduce || shownBal === null || txt === shownBal) { el.textContent = txt; shownBal = txt; return; }
+  if (!FX.motionOn() || shownBal === null || txt === shownBal) { el.textContent = txt; shownBal = txt; return; }
   shownBal = txt;
+  const hero = el.closest('.hero');
+  if (hero) hero.setAttribute('aria-busy', 'true');
   const g = '0123456789#$%&*+=?', L = txt.length; let f = 0;
-  const run = () => { f++; el.textContent = [...txt].map((c, i) => (/[,.]/.test(c) || f > 4 + i * 2 ? c : g[(Math.random() * g.length) | 0])).join(''); if (f < 6 + L * 2) requestAnimationFrame(run); else el.textContent = txt; };
+  const run = () => {
+    f++;
+    if (f < 6 + L * 2) {
+      el.textContent = [...txt].map((c, i) => (/[,.]/.test(c) || f > 4 + i * 2 ? c : g[(Math.random() * g.length) | 0])).join('');
+      requestAnimationFrame(run);
+    } else {
+      el.textContent = txt;
+      if (hero) hero.removeAttribute('aria-busy');
+    }
+  };
   run();
 }
 const KIND = {
@@ -347,14 +359,14 @@ function render() {
       const title = h.method === 'onchain' ? 'Deposit address' : 'Lightning offer';
       return `<li><button class="row s-live" data-id="${esc(h.id)}">
       <span class="ri in" aria-hidden="true">${SVG_DOWN}</span>
-      <span class="rt"><b>${title}</b><small><span>${stamp(h.ts)}</span>${h.note ? ' · <span dir="auto">✎ ' + esc(h.note) + '</span>' : h.memo ? ' · <span dir="auto">' + esc(h.memo) + '</span>' : ''}</small></span>
+      <span class="rt"><b>${title}</b><small><span>${stamp(h.ts)}</span>${h.note ? ' · <span dir="auto" data-notr>✎ ' + esc(h.note) + '</span>' : h.memo ? ' · <span dir="auto" data-notr>' + esc(h.memo) + '</span>' : ''}</small></span>
       <span class="ra"><span class="amtv in">${st.hideAmounts ? HIDDEN : '+' + esc(fmt(h.received || 0, h.unit || 'sat'))}</span><em class="pill p-live">Reusable</em></span></button></li>`;
     }
     const stx = h.vault ? (h.status === 'pending' ? `🔒 ${vaultDay(h.refundAt)}` : h.status === 'returned' ? I18N.t('Unlocked') : STATUS[h.status] ?? '') : open ? 'Unclaimed' : claim ? 'Tap to claim' : STATUS[h.status] ?? '';
     const sub = h.note ? '✎ ' + h.note : h.kind === 'chain-out' && h.memo === h.request ? '' : h.memo;
     return `<li><button class="row s-${esc(h.status)}" data-id="${esc(h.id)}">
       <span class="ri ${out ? 'out' : 'in'}" aria-hidden="true">${out ? SVG_UP : SVG_DOWN}</span>
-      <span class="rt"><b>${verb} · ${via}</b><small><span>${stamp(h.ts)}</span>${sub ? ' · <span dir="auto">' + esc(sub) + '</span>' : ''}</small></span>
+      <span class="rt"><b>${verb} · ${via}</b><small><span>${stamp(h.ts)}</span>${sub ? ' · <span dir="auto" data-notr>' + esc(sub) + '</span>' : ''}</small></span>
       <span class="ra"><span class="amtv ${out ? 'out' : 'in'}">${st.hideAmounts ? HIDDEN : (out ? '−' : '+') + esc(fmt(h.amount, h.unit || 'sat'))}</span>${stx ? `<em class="pill p-${h.vault && h.status === 'pending' ? 'vault' : open || claim ? 'open' : esc(h.status)}">${esc(stx)}</em>` : ''}</span></button></li>`;
   }).join('');
   $('#empty').hidden = list.length > 0;
@@ -434,7 +446,7 @@ const toggle = (id, label, desc, on) => `<label class="tg"><span class="tgt"><b>
 // handler with its own message (an error, "Mint list backed up") still has the last word
 document.addEventListener('change', (e) => {
   const el = e.target;
-  if (!el.matches?.('.tg input[type=checkbox]') || !el.closest('#sheet')) return;
+  if (!el.matches?.('.tg input[type=checkbox]') || !el.closest('#sheet') || el.id === 't_bio') return;
   const name = el.closest('.tg').querySelector('b')?.textContent || '';
   if (name) toast(`${name}: ${el.checked ? 'on' : 'off'}`);
 }, true);
@@ -473,7 +485,7 @@ function welcome(i = 0, replay = false) {
     $('#rf', b).onclick = () => backupRestoreSheet(true);
   }, { locked: true });
 }
-const seedGrid = (m) => `<ol class="seed">${m.split(' ').map((w, i) => `<li><span>${String(i + 1).padStart(2, '0')}</span>${esc(w)}</li>`).join('')}</ol>`;
+const seedGrid = (m) => `<ol class="seed" dir="ltr">${m.split(' ').map((w, i) => `<li><span>${String(i + 1).padStart(2, '0')}</span>${esc(w)}</li>`).join('')}</ol>`;
 function showSeed(m, isNew, back) {
   sheet('Seed phrase', `<p>${isNew ? 'Write these 12 words down in order and keep them offline. They restore your ecash if this device is lost.' : 'Anyone with these words can take your ecash. Never share them.'}</p>
     ${seedGrid(m)}
@@ -573,17 +585,31 @@ function receiveSheet(tab = 'ecash', prefill = '') {
       <button class="btn wide" id="pkc">Copy key</button></div>` : ''}`, (b) => {
     bindSeg(b, (t) => { if (t === 'ecash') autoPaste(); });
     const ta = $('#tok', b), rcv = $('#rcv', b), swp = $('#swp', b);
-    let parsed = null, seq = 0;
+    let parsed = null, seq = 0, dead = false, nfcCtrl = null;
+    onClose = () => { dead = true; try { nfcCtrl?.abort(); } catch {} nfcCtrl = null; };
     ta.oninput = async () => {
       parsed = null; rcv.disabled = true; $('#swpbox', b).hidden = true; $('#later', b).hidden = true; $('#prev', b).innerHTML = ''; $('#hcode', b).hidden = true;
       if (!ta.value.trim()) return;
       const raw = ta.value.trim().replace(/^lightning:/i, '');
-      if (C.isLnurl(raw)) { $('#prev', b).innerHTML = '<p class="dim">Checking the LNURL…</p>'; return C.lnurlResolve(raw).then((m) => (m.tag === 'withdrawRequest' ? withdrawSheet(m) : ($('#prev', b).innerHTML = '<p class="warn">That LNURL is for paying, not receiving. Use Send.</p>'))).catch((e) => ($('#prev', b).innerHTML = `<p class="warn">${esc(niceErr(e))}</p>`)); }
+      if (C.isLnurl(raw)) {
+        const me = ++seq;
+        $('#prev', b).innerHTML = '<p class="dim">Checking the LNURL…</p>';
+        return C.lnurlResolve(raw).then((m) => {
+          if (dead || me !== seq) return;
+          if (m.tag === 'withdrawRequest') return withdrawSheet(m);
+          const pr = $('#prev', b); if (pr) pr.innerHTML = '<p class="warn">That LNURL is for paying, not receiving. Use Send.</p>';
+        }).catch((e) => {
+          if (dead || me !== seq) return;
+          const pr = $('#prev', b); if (pr) pr.innerHTML = `<p class="warn">${esc(niceErr(e))}</p>`;
+        });
+      }
       try { parsed = C.parseToken(ta.value); } catch { $('#prev', b).innerHTML = '<p class="warn">That isn’t a valid cashu token.</p>'; return; }
       const known = mintOf(parsed.mint), me = ++seq;
       let lock = null, sig = null;
       const draw = () => {
-        $('#prev', b).innerHTML = (isGiftMemo(parsed.memo) ? giftBanner(parsed) : '') + kv([['Amount', `<b>${esc(fmt(parsed.amount, parsed.unit))}</b>`], ['Mint', esc(host(parsed.mint))], parsed.memo && !isGiftMemo(parsed.memo) && ['Memo', esc(parsed.memo)],
+        if (dead) return;
+        const pr = $('#prev', b); if (!pr) return;
+        pr.innerHTML = (isGiftMemo(parsed.memo) ? giftBanner(parsed) : '') + kv([['Amount', `<b>${esc(fmt(parsed.amount, parsed.unit))}</b>`], ['Mint', `<span data-notr>${esc(host(parsed.mint))}</span>`], parsed.memo && !isGiftMemo(parsed.memo) && ['Memo', `<span dir="auto" data-notr>${esc(parsed.memo)}</span>`],
           lock && lock.htlc && ['Lock', 'Needs a code'],
           lock && lock.locked && !lock.htlc && ['Lock', (lock.mine ? '✓ Locked to your key' : '<span class="warnt">Locked to someone else</span>') + (lock.blinded ? '<br><small class="dim">Key hidden from the mint (P2BK)</small>' : '')],
           lock && lock.until && ['Claim by', `${esc(whenShort(lock.until))}<br><small class="dim">After that it goes back to the sender.</small>`],
@@ -591,7 +617,7 @@ function receiveSheet(tab = 'ecash', prefill = '') {
           + (sig && sig.state === 'bad' ? '<p class="warn">The mint’s signature on this ecash doesn’t check out. It may be fake. Don’t accept it as payment.</p>' : '')
           + (known ? '' : '<p class="warn">Unknown mint. Receiving adds it to your wallet. Only accept ecash from mints you trust.</p>');
         // ecash that fails the signature check can't be parked for later: there'd be nothing to claim
-        $('#later', b).hidden = !!(sig && sig.state === 'bad') || !!(lock && lock.htlc);
+        const lt = $('#later', b); if (lt) lt.hidden = !!(sig && sig.state === 'bad') || !!(lock && lock.htlc);
       };
       draw();
       rcv.textContent = known ? 'Receive' : 'Trust mint and receive';
@@ -599,12 +625,21 @@ function receiveSheet(tab = 'ecash', prefill = '') {
       $('#later', b).hidden = false;
       const targets = S.mints.filter((m) => m.url !== parsed.mint && (m.units || ['sat']).includes(parsed.unit));
       if (st.receiveSwaps && targets.length) { $('#swpbox', b).hidden = false; $('#swto', b).innerHTML = targets.map((m) => `<option value="${esc(m.url)}" ${m.url === S.active ? 'selected' : ''}>${esc(mintLabel(m))}</option>`).join(''); }
-      C.tokenLockInfo(parsed).then((l) => { if (me === seq) { parsed.lockKeys = l.keys; lock = l; $('#hcode', b).hidden = !l.htlc; if (l.htlc) $('#swpbox', b).hidden = true; draw(); } }).catch(() => {});
-      C.checkSignatures(parsed).then((s) => { if (me === seq) { sig = s; draw(); } }).catch(() => {});
+      C.tokenLockInfo(parsed).then((l) => {
+        if (dead || me !== seq) return;
+        parsed.lockKeys = l.keys; lock = l;
+        const hc = $('#hcode', b); if (hc) hc.hidden = !l.htlc;
+        const sb = $('#swpbox', b); if (l.htlc && sb) sb.hidden = true;
+        draw();
+      }).catch(() => {});
+      C.checkSignatures(parsed).then((s) => { if (!dead && me === seq) { sig = s; draw(); } }).catch(() => {});
     };
     $('#pst', b).onclick = () => pasteInto(ta);
     $('#scn', b).onclick = () => startScan((t) => { ta.value = t; ta.oninput(); });
-    const nfc = $('#nfc', b); if (nfc) nfc.onclick = () => nfcRead((t) => { ta.value = t; ta.oninput(); });
+    const nfc = $('#nfc', b); if (nfc) nfc.onclick = () => {
+      try { nfcCtrl?.abort(); } catch {}
+      nfcRead((t) => { if (!dead && ta.isConnected) { ta.value = t; ta.oninput(); } }).then((c) => { if (dead) c?.abort(); else nfcCtrl = c; });
+    };
     rcv.onclick = withBusy(rcv, async () => {
       const hc = $('#hcode', b);
       if (!hc.hidden && !hc.value.trim()) return nope('Enter the code.');
@@ -637,7 +672,7 @@ function receiveSheet(tab = 'ecash', prefill = '') {
     $('#spl', b).onclick = () => splitHome();
     // LNURL-withdraw vouchers, faucets and ATMs
     $('#wdl', b).onclick = () => startScan((t) => { const v = t.trim().replace(/^lightning:/i, ''); if (!C.isLnurl(v)) return toast('That isn’t an LNURL withdraw code.', 'warn'); C.lnurlResolve(v).then((m) => (m.tag === 'withdrawRequest' ? withdrawSheet(m) : toast('That LNURL is for paying, not receiving. Use Send.', 'warn'))).catch((e) => toast(niceErr(e), 'err')); });
-    const cpa = $('#cpa', b); if (cpa) { cpa.onclick = () => copy(S.npc.address, 'Address copied'); $('#qra', b).onclick = () => qrSvg('lightning:' + S.npc.address).then((s) => { $('#aq', b).innerHTML = `<div class="qr">${s}</div>`; }); N.npcSync().then((n) => n && render()).catch(() => {}); }
+    const cpa = $('#cpa', b); if (cpa) { cpa.onclick = () => copy(S.npc.address, 'Address copied'); $('#qra', b).onclick = () => qrSvg('lightning:' + S.npc.address).then((s) => { const aq = $('#aq', b); if (aq) aq.innerHTML = `<div class="qr">${s}</div>`; }); N.npcSync().then((n) => n && render()).catch(() => {}); }
     $('#nreq', b).onclick = () => NU.newRequest(() => receiveSheet('req'));
     const lreq = $('#lreq', b); if (lreq) lreq.onclick = () => NU.showRequest(S.pr.requests[0], () => receiveSheet('req'));
     if (st.p2pkQuick && k) { qrSvg(k.pub).then((s) => { const q = $('#pkq', b); if (q) q.innerHTML = `<div class="qr">${s}</div>`; }); $('#pkc', b).onclick = () => copy(k.pub, 'Key copied'); }
@@ -847,7 +882,7 @@ function sendSheet(tab = 'ecash', prefill = '') {
         if (!C.supports(S.active, 'melt', kind)) return toast(kind === 'bolt12' ? 'This mint can’t pay BOLT12 offers.' : 'This mint can’t send on-chain.', 'err');
         x.innerHTML = amountField('oamt', kind === 'bolt12' ? 'Leave empty if the offer has an amount' : `Available: ${esc(fmt(bal(S.active)))}`) + (kind === 'onchain' ? limitNote(C.supports(S.active, 'melt', 'onchain')) : '');
         bindKeypads(x);
-        if (chainInfo?.sats) $('#oamt', b).value = String(chainInfo.sats);
+        if (chainInfo?.sats && S.unit === 'sat') { const oa = $('#oamt', b); oa.value = String(chainInfo.sats); oa.dispatchEvent(new Event('input')); }
         stage = stage === 'offer' ? 'offeramt' : 'chainamt'; setPay('Get quote'); return;
       }
       if (stage === 'offeramt') { method = 'bolt12'; quote = await C.quoteOffer(v, readAmt(b, 'oamt')); return showQuote(); }
@@ -857,7 +892,7 @@ function sendSheet(tab = 'ecash', prefill = '') {
         const opts = quote.fee_options || [];
         feeIndex = opts[0]?.fee_index;
         x.innerHTML = kv([['To', `<code>${esc(chainInfo.address)}</code>`], ['Amount', esc(fmt(quote.amount.toNumber()))]])
-          + '<h3>Network fee</h3>' + opts.map((o, i) => `<label class="radio"><input type="radio" name="fee" value="${o.fee_index}" ${i === 0 ? 'checked' : ''}><span class="mt"><b>${esc(fmt(o.fee_reserve.toNumber()))}</b><small>${`~${o.estimated_blocks} blocks`}</small></span></label>`).join('')
+          + '<h3>Network fee</h3>' + opts.map((o, i) => `<label class="radio"><input type="radio" name="fee" value="${esc(o.fee_index)}" ${i === 0 ? 'checked' : ''}><span class="mt"><b>${esc(fmt(o.fee_reserve.toNumber()))}</b><small>${`~${Math.max(0, Math.floor(Number(o.estimated_blocks) || 0))} blocks`}</small></span></label>`).join('')
           + `<p class="dim small">Balance: ${esc(fmt(bal(S.active)))}</p>`;
         $$('input[name=fee]', x).forEach((r) => (r.onchange = () => { feeIndex = +r.value; }));
         stage = 'pay'; setPay(`Pay ${fmt(quote.amount.toNumber())}`); return;
@@ -895,8 +930,9 @@ function sendSheet(tab = 'ecash', prefill = '') {
         if (meta.tag === 'withdrawRequest') return withdrawSheet(meta);
         if (meta.tag !== 'payRequest') throw new Error('This LNURL isn’t for paying or withdrawing.');
         let desc = ''; try { desc = (JSON.parse(meta.metadata).find((e) => e[0] === 'text/plain') || [])[1] || ''; } catch {}
-        x.innerHTML = `${desc ? `<p class="dim">${esc(desc)}</p>` : ''}${amountField('lamt', `${Math.ceil(meta.minSendable / 1000).toLocaleString()}–${Math.floor(meta.maxSendable / 1000).toLocaleString()} sat · have ${esc(fmt(bal(S.active), 'sat'))}`, 'sat')}
-          ${meta.commentAllowed ? `<input id="cmt" class="field" placeholder="Comment (optional)" maxlength="${meta.commentAllowed}">` : ''}`;
+        const maxCmt = Math.max(0, Math.floor(Number(meta.commentAllowed) || 0));
+        x.innerHTML = `${desc ? `<p class="dim" data-notr>${esc(desc)}</p>` : ''}${amountField('lamt', `${Math.ceil(meta.minSendable / 1000).toLocaleString()}–${Math.floor(meta.maxSendable / 1000).toLocaleString()} sat · have ${esc(fmt(bal(S.active), 'sat'))}`, 'sat')}
+          ${maxCmt ? `<input id="cmt" class="field" placeholder="Comment (optional)" maxlength="${maxCmt}">` : ''}`;
         bindKeypads(x);
         stage = 'lnamt'; setPay('Get quote'); return;
       }
@@ -917,15 +953,19 @@ function sendSheet(tab = 'ecash', prefill = '') {
     });
     $('#pst', b).onclick = () => pasteInto(ln);
     $('#scn', b).onclick = () => startScan((t) => { ln.value = t; ln.oninput(); later(() => pay.click()); });
+    let sendDead = false, sendNfc = null;
+    onClose = () => { sendDead = true; try { sendNfc?.abort(); } catch {} sendNfc = null; };
     const tap = $('#tap', b);
     if (tap) tap.onclick = () => {
       toast('Hold your phone to the terminal…', 'warn');
+      try { sendNfc?.abort(); } catch {}
       nfcRead((t) => {
+        if (sendDead || !ln.isConnected) return;
         const v = t.trim(), info = C.parseBitcoin(v);
         ln.value = info && (info.creq || info.lightning || info.lno) ? pickFromUri(info) : v;
         ln.oninput(); terminal = N.isRequest(ln.value);
-        later(() => pay.click());
-      }, { any: true, quiet: true });
+        later(() => { if (!sendDead && pay.isConnected) pay.click(); });
+      }, { any: true, quiet: true }).then((c) => { if (sendDead) c?.abort(); else sendNfc = c; });
     };
     $$('.ctc[data-id]', b).forEach((x) => (x.onclick = () => { const c = S.contacts.find((y) => y.id === x.dataset.id); if (!c) return; ln.value = c.to; ln.oninput(); later(() => pay.click()); }));
     const cta = $('#ctAll', b); if (cta) cta.onclick = () => contactsSheet(() => sendSheet('ln'));
@@ -1001,10 +1041,13 @@ const shortNpub = (t) => { const x = t.replace(/^nostr:/i, ''); return x.length 
 function nutzapSheet(target) {
   if (needMint()) return;
   target = target.trim().replace(/^nostr:/i, '');
-  sheet('Nutzap', `<p class="dim center">To <b dir="ltr">${esc(shortNpub(target))}</b></p><div id="nzb"><p class="dim center">Looking up their nutzap settings<span class="cur">_</span></p></div>`, async (b) => {
+  sheet('Nutzap', `<p class="dim center">To <b dir="ltr" data-notr>${esc(shortNpub(target))}</b></p><div id="nzb"><p class="dim center">Looking up their nutzap settings<span class="cur">_</span></p></div>`, async (b) => {
+    let dead = false;
+    onClose = () => { dead = true; };
     let info;
-    try { info = await N.nutzapInfo(target); } catch (e) { $('#nzb', b).innerHTML = `<p class="warn">${esc(niceErr(e))}</p>`; return; }
-    if (!b.isConnected) return;
+    try { info = await N.nutzapInfo(target); }
+    catch (e) { const el = $('#nzb', b); if (!dead && el) el.innerHTML = `<p class="warn">${esc(niceErr(e))}</p>`; return; }
+    if (dead || !$('#nzb', b)) return;
     if (!info.ok) {
       const npub = target.startsWith('npub1') ? target : N.npubOf(info.pk);
       $('#nzb', b).innerHTML = `<p>They haven’t set up nutzaps yet.</p><p class="dim">You can pay their npub.cash Lightning address instead, if they use one.</p><button class="btn primary wide" id="nzl">Pay ${esc(shortNpub(npub))}@npub.cash</button>`;
@@ -1072,6 +1115,7 @@ function splitNew() {
     $('#sMe', b).onchange = upd;
     const onKp = (e) => { if (e.target.closest('.kp')) setTimeout(upd, 0); };
     $('#samt', b).addEventListener('input', upd); b.addEventListener('click', onKp);
+    onClose = () => b.removeEventListener('click', onKp);
     upd();
     const go = $('#sGo', b);
     go.onclick = withBusy(go, async () => {
@@ -1134,11 +1178,20 @@ function splitShare(sp, i) {
   sheet(x.name, `<p class="big">${bigAmt(x.amount, 'sat')}</p><p class="dim center" dir="auto">${esc(sp.title || I18N.t('Bill'))}</p>
     <div class="qr" id="sq"></div>
     <div class="btnrow"><button class="btn primary" id="ssh">Share</button><button class="btn" id="scp">Copy</button></div>`, (b) => {
-    qrSvg('lightning:' + x.h.request).then((svg) => { $('#sq', b).innerHTML = svg; });
+    let dead = false;
+    qrSvg('lightning:' + x.h.request).then((svg) => { const sq = $('#sq', b); if (!dead && sq) sq.innerHTML = svg; });
     const text = `${sp.title || I18N.t('Bill')} · ${x.name}: ${fmt(x.amount, 'sat')}\nlightning:${x.h.request}`;
     $('#scp', b).onclick = () => copy(x.h.request, 'Invoice copied');
     $('#ssh', b).onclick = async () => { try { if (navigator.share) await navigator.share({ text }); else copy(text, 'Copied'); } catch (e) { if (e?.name !== 'AbortError') copy(text, 'Copied'); } };
-    let dead = false; const watch = async () => { if (dead) return; try { if ((await C.checkInvoice(x.h)) === 'done') { render(); FX.play('received'); toast(`${x.name} paid`); return splitView(sp.id); } } catch {} setTimeout(watch, 2500); };
+    const watch = async () => {
+      if (dead) return;
+      try {
+        const res = await C.checkInvoice(x.h);
+        if (dead) return;
+        if (res === 'done') { render(); FX.play('received'); toast(`${x.name} paid`); return splitView(sp.id); }
+      } catch {}
+      if (!dead) setTimeout(watch, 2500);
+    };
     setTimeout(watch, 1500); onClose = () => { dead = true; };
   }, { back: () => splitView(sp.id) });
 }
@@ -1236,7 +1289,7 @@ function tipSheet() {
   let blob = null, url = '', timer = 0;
   sheet('Tip jar card', `<p class="dim">A card with your Lightning address and a big QR code, for a counter, a stream or a market stall. Anyone can tip you with any Lightning wallet.</p>
     <div class="gcard"><img id="gImg" alt=""></div>
-    <label class="lbl" for="tja">Lightning address</label><input id="tja" class="field" placeholder="you@npub.cash" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(t.address)}">
+    <label class="lbl" for="tja">Lightning address</label><input id="tja" class="field" maxlength="320" placeholder="you@npub.cash" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(t.address)}">
     ${!S.npc?.address ? '<p class="hint">No address yet? <button class="lnk" id="tjs">Set up a free one</button></p>' : ''}
     <label class="lbl" for="tjt">Headline</label><input id="tjt" class="field" maxlength="30" placeholder="Tips welcome" autocomplete="off" dir="auto" value="${esc(t.title)}">
     <label class="lbl" for="tjn">Name</label><input id="tjn" class="field" maxlength="30" placeholder="Your name or shop (optional)" autocomplete="off" dir="auto" value="${esc(t.name)}">
@@ -1245,15 +1298,19 @@ function tipSheet() {
     <div class="btnrow"><button class="btn" id="gCl">Copy address</button>${typeof window.print === 'function' ? '<button class="btn" id="gPr">Print</button>' : ''}</div>
     ${hasNfc() ? '<button class="btn wide" id="gNfc">Write to NFC sticker</button><p class="dim small center">Stick it on the counter: a tap opens the payer’s Lightning wallet.</p>' : ''}`, (b) => {
     const img = $('#gImg', b), A = $('#tja', b);
+    let dead = false;
     const ok = () => LNADDR.test(A.value.trim());
     const paint = async () => {
+      if (dead || !A.isConnected) return;
       const address = A.value.trim().toLowerCase();
       t.address = address; t.title = $('#tjt', b).value.trim(); t.name = $('#tjn', b).value.trim();
       S.tipJar = { address: t.address, title: t.title, name: t.name, design: t.design }; save();
       A.classList.toggle('bad', !!address && !ok());
       await GIFT.drawTip(canvas, { design: t.design, address: ok() ? address : '', name: t.name,
         words: { title: t.title || I18N.t('Tips welcome'), scan: I18N.t('Scan with any Lightning wallet'), none: I18N.t('Add your Lightning address') } });
-      blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
+      const nextBlob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
+      if (dead || !nextBlob) return;
+      blob = nextBlob;
       if (url) URL.revokeObjectURL(url);
       url = URL.createObjectURL(blob); img.src = url;
       img.alt = `${I18N.t('Tip jar card')}: ${address}`;
@@ -1264,7 +1321,7 @@ function tipSheet() {
     $$('.gd', b).forEach((x) => (x.onclick = () => { $$('.gd', b).forEach((y) => y.setAttribute('aria-checked', y === x)); t.design = x.dataset.d; paint(); }));
     const tjs = $('#tjs', b); if (tjs) tjs.onclick = () => SECTIONS.lnaddr();
     paint();
-    onClose = () => { clearTimeout(timer); setTimeout(() => url && URL.revokeObjectURL(url), 1000); };
+    onClose = () => { dead = true; clearTimeout(timer); if (url) { const u = url; url = ''; setTimeout(() => URL.revokeObjectURL(u), 1000); } };
     cardTools(b, () => ({ blob, url }), { name: 'blindsig-tip-jar.png', text: `⚡ ${t.address}`, link: '' });
     $('#gCl', b).onclick = () => copy(A.value.trim(), 'Address copied');
     const gn = $('#gNfc', b); if (gn) gn.onclick = withBusy(gn, async () => { if (!ok()) return nope('Add your Lightning address'); await nfcWriteUrl('lightning:' + A.value.trim().toLowerCase()); });
@@ -1277,7 +1334,7 @@ function splitGift(memo) {
   const m = String(memo || '').replace(/^🎁\s*/u, ''), i = m.lastIndexOf(' — ');
   return i > 0 ? { msg: m.slice(0, i), from: m.slice(i + 3) } : { msg: m, from: '' };
 }
-const giftBanner = (t) => { const g = splitGift(t.memo); return `<div class="giftr"><span aria-hidden="true">🎁</span><b>A gift for you</b>${g.msg ? `<p dir="auto">${esc(g.msg)}</p>` : ''}${g.from ? `<small dir="auto">— ${esc(g.from)}</small>` : ''}</div>`; };
+const giftBanner = (t) => { const g = splitGift(t.memo); return `<div class="giftr"><span aria-hidden="true">🎁</span><b>A gift for you</b>${g.msg ? `<p dir="auto" data-notr>${esc(g.msg)}</p>` : ''}${g.from ? `<small dir="auto" data-notr>— ${esc(g.from)}</small>` : ''}</div>`; };
 const giftLink = (token) => location.origin + location.pathname + '#token=' + token;
 const seasonDesign = () => ([10, 11, 0].includes(new Date().getMonth()) ? 'winter' : 'classic');
 function giftSheet(amount = 0, msg = '') {
@@ -1312,19 +1369,23 @@ function giftView(h, fromLog) {
     <p class="dim small center">Whoever scans the code gets the ecash. If nobody claims it, you can take it back from your history.</p>`, (b) => {
     addNote(b, h);
     const img = $('#gImg', b);
+    let dead = false;
     const paint = async () => {
+      if (dead) return;
       const amt = h.unit === 'sat' ? Number(h.amount).toLocaleString('en-US') : fmt(h.amount, h.unit);
       await GIFT.draw(canvas, {
         design: h.gift?.design || 'winter', amount: amt, unit: h.unit === 'sat' ? 'sats' : '', fiat: h.unit === 'sat' && st.fiat ? fiatOf(h.amount) : '',
         msg: g.msg, from: g.from, link, words: { title: I18N.t('A gift for you'), scan: I18N.t('Scan with your phone camera to claim'), from: g.from ? I18N.t('from ' + g.from) : '', tooBig: I18N.t('This gift has too many small parts to fit in one code. Send the link instead.'), link: I18N.t('Open the link to claim') },
       });
-      blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
+      const nextBlob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
+      if (dead || !nextBlob) return;
+      blob = nextBlob;
       if (url) URL.revokeObjectURL(url);
       url = URL.createObjectURL(blob); img.src = url;
       img.alt = `${I18N.t('Gift card')}: ${fmt(h.amount, h.unit)}${g.msg ? ' · ' + g.msg : ''}`;
     };
     paint();
-    onClose = () => { setTimeout(() => url && URL.revokeObjectURL(url), 1000); };
+    onClose = () => { dead = true; if (url) { const u = url; url = ''; setTimeout(() => URL.revokeObjectURL(u), 1000); } };
     $$('.gd', b).forEach((x) => (x.onclick = () => {
       $$('.gd', b).forEach((y) => y.setAttribute('aria-checked', y === x));
       h.gift = { ...(h.gift || {}), design: x.dataset.d }; save(); paint();
@@ -1581,8 +1642,10 @@ function loginSheet(url, back) {
     onClose = () => { dead = true; try { dev?.cancel(); } catch {} };
     C.loginStart(url).then((d) => {
       dev = d; if (dead) return d.cancel();
-      $('#lgx', b).innerHTML = `<div class="addrcard"><small class="dim">Your code</small><b data-notr>${esc(d.code)}</b></div>
-        <a class="btn primary wide" href="${esc(d.link)}" target="_blank" rel="noopener noreferrer">Open the login page</a>
+      const link = safeUrl(d.link);
+      const lgx = $('#lgx', b); if (!lgx) return;
+      lgx.innerHTML = `<div class="addrcard"><small class="dim">Your code</small><b data-notr>${esc(d.code)}</b></div>
+        ${link ? `<a class="btn primary wide" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Open the login page</a>` : '<p class="warn">The login provider returned an invalid URL.</p>'}
         <p class="wait">Waiting for you to log in<span class="cur">_</span></p>
         <p class="dim small">Check that the login page shows the same code. When you’re done there, come back here.</p>`;
       return d.wait().then(() => { if (dead) return; toast('Logged in'); render(); back ? back() : closeSheet(); });
@@ -1592,24 +1655,27 @@ function loginSheet(url, back) {
 function mintDetails(url, back) {
   const m = mintOf(url); if (!m) return;
   const i = m.info || {};
+  const iconUrl = safeUrl(i.icon_url);
+  const audUrl = safeUrl(st.auditorUrl);
   const balances = (m.units || ['sat']).map((u) => [unitLabel(u), esc(fmt(bal(url, u), u))]);
   sheet('Mint details', `
-    <div class="mhead">${i.icon_url ? `<img src="${esc(i.icon_url)}" alt="" onerror="this.remove()">` : ''}<div><b>${esc(m.name || host(url))}</b><small>${esc(host(url))}</small></div></div>
-    ${i.motd ? `<p class="warn">Message from the mint: ${esc(i.motd)}</p>` : ''}
-    ${i.description ? `<p>${esc(i.description)}</p>` : ''}
-    ${i.description_long ? `<details class="more"><summary>More about this mint</summary><p class="dim">${esc(i.description_long)}</p></details>` : ''}
-    ${kv([...balances, ['Version', esc(i.version || '–')], ['Units', esc((m.units || ['sat']).join(', '))], ...((i.contact || []).map((c) => [esc(c.method), esc(c.info)]))])}
+    <div class="mhead">${iconUrl ? `<img src="${esc(iconUrl)}" alt="">` : ''}<div><b data-notr>${esc(m.name || host(url))}</b><small data-notr>${esc(host(url))}</small></div></div>
+    ${i.motd ? `<p class="warn">Message from the mint: <span data-notr>${esc(i.motd)}</span></p>` : ''}
+    ${i.description ? `<p data-notr>${esc(i.description)}</p>` : ''}
+    ${i.description_long ? `<details class="more"><summary>More about this mint</summary><p class="dim" data-notr>${esc(i.description_long)}</p></details>` : ''}
+    ${kv([...balances, ['Version', `<span data-notr>${esc(i.version || '–')}</span>`], ['Units', esc((m.units || ['sat']).join(', '))], ...((i.contact || []).map((c) => [esc(c.method), `<span data-notr>${esc(c.info)}</span>`]))])}
     ${i.auth ? `<h3>Login</h3><p class="dim small">This mint only serves people who log in with an account. Each request then uses a blind token, so the mint can’t tie your payments to your account.</p><div id="lgn" class="dim">Checking…</div>` : ''}
     <label class="lbl" for="nick">Nickname</label>
     <div class="addm"><input id="nick" class="field" value="${esc(m.nick || '')}" placeholder="${esc(m.name || host(url))}" maxlength="40"><button class="btn" id="sv">Save</button></div>
     <h3>Supported features</h3>
-    <div class="chips">${(i.nuts || []).sort((a, b) => a - b).map((n) => `<span class="chip ro">NUT-${String(n).padStart(2, '0')}</span>`).join('') || '<span class="dim">Unknown</span>'}</div>
+    <div class="chips">${(i.nuts || []).sort((a, b) => a - b).map((n) => `<span class="chip ro" data-notr>NUT-${esc(String(n).padStart(2, '0'))}</span>`).join('') || '<span class="dim">Unknown</span>'}</div>
     <h3>Keysets</h3>
-    <ul class="ks">${(m.keysets || []).map((k) => `<li><code>${esc(k.id.slice(0, 16))}…</code><span>${esc(k.unit)}</span><span>${k.active ? 'active' : 'inactive'}</span><span>${k.fee ? k.fee + ' ppk' : 'no fee'}</span></li>`).join('')}</ul>
+    <ul class="ks">${(m.keysets || []).map((k) => `<li><code>${esc(k.id.slice(0, 16))}…</code><span>${esc(k.unit)}</span><span>${k.active ? 'active' : 'inactive'}</span><span>${Number(k.fee) ? esc(String(Number(k.fee))) + ' ppk' : 'no fee'}</span></li>`).join('')}</ul>
     ${st.auditor ? '<h3>Auditor</h3><div id="aud" class="dim">Loading audit data…</div>' : ''}
     <div class="btnrow"><button class="btn" id="cu">Copy URL</button><button class="btn" id="rf">Refresh</button><button class="btn" id="rvw">Reviews</button></div>
     ${url !== S.active ? '<button class="btn primary wide" id="use">Use this mint</button>' : ''}
     <button class="btn wide danger" id="rm">Remove mint</button>`, (b) => {
+    const mimg = $('.mhead img', b); if (mimg) mimg.addEventListener('error', () => mimg.remove(), { once: true });
     $('#sv', b).onclick = () => { m.nick = $('#nick', b).value.trim(); save(); render(); toast('Saved'); };
     $('#cu', b).onclick = () => copy(url, 'Mint URL copied');
     $('#rvw', b).onclick = () => NU.reviews(url, () => mintDetails(url, back), false);
@@ -1626,11 +1692,11 @@ function mintDetails(url, back) {
     });
     if (st.auditor) C.auditInfo(url).then((a) => {
       const el = $('#aud', b); if (!el) return;
-      if (!a) { el.innerHTML = `This mint isn’t audited yet. <a href="${esc(st.auditorUrl)}" target="_blank" rel="noopener">${esc(host(st.auditorUrl))}</a>`; return; }
+      if (!a) { el.innerHTML = `This mint isn’t audited yet.${audUrl ? ` <a href="${esc(audUrl)}" target="_blank" rel="noopener noreferrer">${esc(host(audUrl))}</a>` : ''}`; return; }
       const ok = a.swaps.filter((s) => s.state === 'OK').length;
       const bars = a.swaps.slice(0, 40).reverse().map((s) => `<i class="${s.state === 'OK' ? 'ok' : 'bad'}" title="${esc(s.state)}"></i>`).join('');
-      el.innerHTML = (a.swaps.length ? `<div class="audbars" aria-label="Recent swaps">${bars}</div><p class="dim small">Recent test swaps, oldest to newest. Tall bars succeeded.</p>` : '') + kv([['State', esc(a.state)], ['Mints / melts', `${a.n_mints} / ${a.n_melts}`], ['Errors', String(a.n_errors)], ['Recent swaps', a.swaps.length ? `${ok}/${a.swaps.length} ok` : '–'], ['Updated', esc(new Date(a.updated_at).toLocaleString(I18N.dateLocale()))]])
-        + `<a class="dim small" href="${esc(st.auditorUrl)}" target="_blank" rel="noopener">Full report at ${esc(host(st.auditorUrl))}</a>`
+      el.innerHTML = (a.swaps.length ? `<div class="audbars" aria-label="Recent swaps">${bars}</div><p class="dim small">Recent test swaps, oldest to newest. Tall bars succeeded.</p>` : '') + kv([['State', esc(a.state)], ['Mints / melts', `${Number(a.n_mints) || 0} / ${Number(a.n_melts) || 0}`], ['Errors', String(Number(a.n_errors) || 0)], ['Recent swaps', a.swaps.length ? `${ok}/${a.swaps.length} ok` : '–'], ['Updated', esc(new Date(a.updated_at).toLocaleString(I18N.dateLocale()))]])
+        + (audUrl ? `<a class="dim small" href="${esc(audUrl)}" target="_blank" rel="noopener noreferrer">Full report at ${esc(host(audUrl))}</a>` : '')
         + `<p class="dim small">The auditor holds ${esc(fmt(a.balance || 0, 'sat'))} at this mint for testing.</p><button class="btn wide" id="don">Support the auditor</button>`;
       const don = $('#don', b);
       if (don) don.onclick = withBusy(don, async () => {
@@ -2363,16 +2429,23 @@ async function nfcRead(cb, { quiet, any } = {}) {
 
 /* ================= scanner ================= */
 let stream = null, raf = 0, onScan = null, urDec = null;
-let scanNfc = null;
+let scanNfc = null, scanFocus = null, scanInert = null;
 async function startScan(cb) {
+  stopScan();
   onScan = cb; urDec = null;
-  // Android: tapping an NFC card works too while the scanner is open
-  if (hasNfc()) nfcRead((t) => { const f = onScan; stopScan(); f && f(t); }, { quiet: true, any: true }).then((c) => { if (onScan) scanNfc = c; else c.abort(); });
   $('#scanNfc').hidden = !hasNfc();
   const sc = $('#scanner'), v = $('video', sc);
   try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false }); }
-  catch { toast('Camera unavailable. Paste instead.', 'warn'); return; }
+  catch { stopScan(); toast('Camera unavailable. Paste instead.', 'warn'); return; }
+  // Android: tapping an NFC card works too while the scanner is open (started only after camera succeeds)
+  if (hasNfc()) nfcRead((t) => { const f = onScan; stopScan(); f && f(t); }, { quiet: true, any: true }).then((c) => { if (onScan && stream) scanNfc = c; else c?.abort(); });
+  const app = $('.app'), sh = $('#sheet');
+  scanInert = [app?.inert, sh?.inert];
+  scanFocus = document.activeElement;
+  if (app) app.inert = true;
+  if (sh) sh.inert = true;
   sc.hidden = false; $('#scanProg').textContent = ''; v.srcObject = stream; await v.play().catch(() => {});
+  $('#scanClose')?.focus?.({ preventScroll: true });
   const c = document.createElement('canvas'), ctx = c.getContext('2d', { willReadFrequently: true });
   const detector = 'BarcodeDetector' in window ? new window.BarcodeDetector({ formats: ['qr_code'] }) : null;
   let last = 0;
@@ -2406,6 +2479,13 @@ function stopScan() {
   try { scanNfc?.abort(); } catch {} scanNfc = null;
   stream?.getTracks().forEach((t) => t.stop()); stream = null;
   $('#scanner').hidden = true;
+  if (scanInert) {
+    const app = $('.app'), sh = $('#sheet');
+    if (app) app.inert = !!scanInert[0];
+    if (sh) sh.inert = !!scanInert[1];
+    scanInert = null;
+  }
+  if (scanFocus) { const f = scanFocus; scanFocus = null; try { f.focus?.({ preventScroll: true }); } catch {} }
 }
 function route(txt) {
   const t = txt.trim().replace(/^lightning:/i, '');
@@ -2413,7 +2493,7 @@ function route(txt) {
   if (C.isInvoice(t) || C.isAddress(t) || C.isBip353(t) || C.isLnurl(t) || N.isRequest(t) || C.isOffer(t) || C.parseBitcoin(t)) return sendSheet('ln', t);
   if (C.hasEmojiToken(t)) return receiveSheet('ecash', t);
   if (isNpub(t)) return nutzapSheet(t);
-  if (/[#?]token=/.test(t)) { const m = t.match(/token=([^&]+)/); if (m) return receiveSheet('ecash', decodeURIComponent(m[1])); }
+  if (/[#?]token=/.test(t)) { const m = t.match(/token=([^&]+)/); if (m) return receiveSheet('ecash', safeDecode(m[1])); }
   if (/^https?:\/\//i.test(t)) { mintsSheet(); later(() => { const f = $('#mu'); if (f) f.value = t; }); return; }
   toast('Didn’t recognise that code.', 'warn');
 }
@@ -2488,7 +2568,7 @@ $('#moreHist').onclick = () => { logLimit += 100; render(); };
 { let t = null; $('#histQ').oninput = (e) => { clearTimeout(t); t = setTimeout(() => { histQ = e.target.value; logLimit = 100; render(); }, 120); }; }
 $('#chkAll').onclick = withBusy($('#chkAll'), async () => { await C.settleAll({ invoices: true, sent: true, all: true }); render(); toast('Checked all pending'); });
 $('#hist').onclick = (e) => { const r = e.target.closest('.row'); if (r) { const h = S.history.find((x) => x.id === r.dataset.id); if (h) detail(h); } };
-if (!navigator.standalone && !matchMedia('(display-mode: standalone)').matches && /iphone|ipad/i.test(navigator.userAgent)) $('#instBtn').hidden = false;
+if (!navigator.standalone && !matchMedia('(display-mode: standalone)').matches && FX.isIOS) $('#instBtn').hidden = false;
 // iPhone Safari tab (not installed): Safari may clear site data after ~7 days without a visit.
 // Remind wallet owners once a week until they install it.
 {
@@ -2543,13 +2623,13 @@ setTimeout(() => {
 document.addEventListener('visibilitychange', () => { if (!blocked && !document.hidden && S.mints.length) { if (st.checkStartup) C.settleAll({ invoices: true, sent: st.checkSent }).then(render); C.returnDue(cameBack); } });
 
 const incoming = (location.hash.match(/token=([^&]+)/) || [])[1] || new URLSearchParams(location.search).get('token');
-if (incoming && S.mnemonic) { history.replaceState(null, '', location.pathname); setTimeout(() => route(decodeURIComponent(incoming)), 500); }
-else if (incoming) { history.replaceState(null, '', location.pathname); pendingToken = decodeURIComponent(incoming); }
+if (incoming && S.mnemonic) { history.replaceState(null, '', location.pathname); setTimeout(() => route(safeDecode(incoming)), 500); }
+else if (incoming) { history.replaceState(null, '', location.pathname); pendingToken = safeDecode(incoming); }
 // a token link opened while the app is already open (same page, only the #token part changes)
 addEventListener('hashchange', () => {
   const t = (location.hash.match(/token=([^&]+)/) || [])[1];
   if (!t || !S.mnemonic) return;
-  history.replaceState(null, '', location.pathname); route(decodeURIComponent(t));
+  history.replaceState(null, '', location.pathname); route(safeDecode(t));
 });
 // shared to blindsig from another app (Android share sheet): pick out the ecash, invoice or
 // address from whatever text came with it

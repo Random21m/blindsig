@@ -90,6 +90,7 @@ function openDb() {
   });
 }
 const idbGet = (k) => new Promise((res) => { try { const r = db.transaction('kv').objectStore('kv').get(k); r.onsuccess = () => res(r.result); r.onerror = () => res(undefined); } catch { res(undefined); } });
+const idbDel = (k) => new Promise((res) => { try { const tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').delete(k); tx.oncomplete = () => res(true); tx.onerror = () => res(false); tx.onabort = () => res(false); } catch { res(false); } });
 
 // in chunks: spreading a large wallet's bytes into one call overflows the stack
 export const b64 = (buf) => { const u8 = new Uint8Array(buf); let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
@@ -111,14 +112,28 @@ async function open_(k, box) {
 }
 
 let lockedRaw = null; // encrypted envelope found at startup, waiting for the PIN
+let rev = 0; // monotonic save revision across IndexedDB & localStorage so stale store never wins
 // load the newest saved state before the rest of the app starts.
 // Returns { locked: true, pub } when a PIN must be entered first (then call unlock(pin)).
 export async function initStore() {
   db = await openDb();
-  let raw = db ? await idbGet('state') : undefined;
-  if (raw == null) { try { raw = localStorage.getItem(KEY); } catch {} }
-  if (raw == null) return { locked: false };
-  let parsed; try { parsed = JSON.parse(raw); } catch { return { locked: false }; }
+  const rawIdb = db ? await idbGet('state') : undefined;
+  let rawLs = null; try { rawLs = localStorage.getItem(KEY); } catch {}
+  const parseSafe = (s) => { if (s == null) return null; try { return JSON.parse(s); } catch { return null; } };
+  const pIdb = parseSafe(rawIdb), pLs = parseSafe(rawLs);
+  // Always prefer an encrypted envelope over plaintext if either store is encrypted (prevents PIN bypass
+  // if an IndexedDB write failed during setPin and fell back to localStorage). Between two stores of
+  // the same type, pick the higher monotonic revision so stale proofs/counters never roll back.
+  let parsed = null;
+  if (pIdb && pLs) {
+    const eIdb = pIdb.enc === 1, eLs = pLs.enc === 1;
+    if (eIdb !== eLs) parsed = eIdb ? pIdb : pLs;
+    else parsed = (Number(pLs.rev) || 0) > (Number(pIdb.rev) || 0) ? pLs : pIdb;
+  } else {
+    parsed = pIdb || pLs;
+  }
+  if (!parsed) return { locked: false };
+  rev = Math.max(Number(pIdb?.rev) || 0, Number(pLs?.rev) || 0);
   if (parsed && parsed.enc === 1) {
     lockedRaw = parsed;
     env = { ...parsed }; delete env.iv; delete env.ct;
@@ -130,7 +145,7 @@ export async function initStore() {
     return { locked: true, pub: parsed.pub || {} };
   }
   try { const st = normalize(parsed); for (const k of Object.keys(S)) delete S[k]; Object.assign(S, st); } catch {}
-  if (db && !(await idbGet('state')) && localStorage.getItem(KEY)) save(); // migrate localStorage -> IndexedDB
+  if (db && (!pIdb || (Number(pLs?.rev) || 0) > (Number(pIdb?.rev) || 0)) && rawLs) save(); // migrate/sync localStorage -> IndexedDB
   return { locked: false };
 }
 // Decoy PIN: a second, separate wallet sealed under its own PIN in env.alt { salt, chk, len, iv, ct }.
@@ -201,8 +216,10 @@ export async function encryptBackup(password) {
 export async function decryptBackup(text, password) {
   let f; try { f = JSON.parse(text); } catch { throw new Error('not-backup'); }
   if (!f || f.blindsig !== 'backup' || !f.ct || !f.iv || !f.salt) throw new Error('not-backup');
+  const iter = Number(f.iter || PIN_ITER);
+  if (!Number.isSafeInteger(iter) || iter < 100000 || iter > 5000000) throw new Error('damaged');
   let json;
-  try { json = await open_(await deriveKey(password, unb64(f.salt), f.iter || PIN_ITER), f); } catch { throw new Error('wrong-password'); }
+  try { json = await open_(await deriveKey(password, unb64(f.salt), iter), f); } catch { throw new Error('wrong-password'); }
   let st; try { st = JSON.parse(json); } catch { throw new Error('damaged'); }
   if (!st || typeof st !== 'object' || !st.mnemonic || !Array.isArray(st.mints)) throw new Error('damaged');
   return { state: normalize(st), created: f.created };
@@ -219,7 +236,7 @@ export const pinOn = () => !!env;
 // Kept in the readable header (it's encrypted), so the lock screen can offer it before unlocking.
 export const bioInfo = () => (env?.bio ? { id: env.bio.id, salt: env.bio.salt } : null);
 export async function setBio(id, salt, prfKey, pin) { if (!env || slot === 'alt') return; env.bio = { id, salt, ...(await seal(prfKey, pin)) }; await flushSave(true); }
-export async function clearBio() { if (!env?.bio) return; delete env.bio; await flushSave(true); }
+export async function clearBio() { if (!env?.bio || slot === 'alt') return; delete env.bio; await flushSave(true); }
 export async function bioPin(prfKey) { return open_(prfKey, env.bio); }
 export const pinInfo = () => (env ? { len: env.pub?.len || 6, after: env.pub?.after ?? 300 } : null);
 // turn the PIN on, or change it: re-encrypt everything under a new salt and key
@@ -235,7 +252,7 @@ export async function setPin(pin, after) {
   await flushSave(true);
 }
 export async function clearPin() { if (slot === 'alt') return; env = null; key = null; await flushSave(true); }
-export async function setLockAfter(sec) { if (!env) return; env.pub.after = sec; await flushSave(true); }
+export async function setLockAfter(sec) { if (!env || slot === 'alt') return; env.pub.after = sec; await flushSave(true); }
 
 let writing = null, queued = false;
 let wiped = false;
@@ -250,11 +267,16 @@ async function flush() {
     while (queued) {
       queued = false;
       try {
+        rev += 1;
+        S.rev = rev;
         const json = JSON.stringify(S);
         let out = json;
         if (env && key) {
-          env.pub.theme = S.settings.theme; env.pub.lang = S.settings.lang || '';
-          env.pub.fx = { sounds: S.settings.sounds !== false, haptics: S.settings.haptics !== false, soundsOnSilent: !!S.settings.soundsOnSilent, motion: S.settings.motion !== false };
+          if (slot !== 'alt') {
+            env.pub.theme = S.settings.theme; env.pub.lang = S.settings.lang || '';
+            env.pub.fx = { sounds: S.settings.sounds !== false, haptics: S.settings.haptics !== false, soundsOnSilent: !!S.settings.soundsOnSilent, motion: S.settings.motion !== false };
+          }
+          env.rev = rev;
           if (slot === 'alt') { env.alt = { ...env.alt, ...(await seal(key, json)) }; out = JSON.stringify({ ...env, ...mainBox }); }
           else out = JSON.stringify({ ...env, ...(await seal(key, json)) });
         } else if (env) continue; // still locked: never overwrite the encrypted state
@@ -274,7 +296,12 @@ export async function flushSave(force) {
 }
 function writeRaw(text, secret) {
   return new Promise((res) => {
-    const ls = () => { try { localStorage.setItem(KEY, text); } catch {} res(); };
+    const ls = () => {
+      try { localStorage.setItem(KEY, text); } catch {}
+      // If IndexedDB write failed while saving an encrypted or newer state, clear stale IndexedDB copy
+      if (db) idbDel('state').finally(() => res());
+      else res();
+    };
     if (!db) return ls();
     try {
       const tx = db.transaction('kv', 'readwrite');
@@ -325,7 +352,17 @@ export const host = (url) => { try { const u = new URL(url); return u.host + (u.
 export const mintLabel = (m) => (m ? m.nick || m.name || host(m.url) : '');
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-export const normUrl = (u) => { u = u.trim().replace(/\/+$/, ''); if (!/^https?:\/\//i.test(u)) u = 'https://' + u; return u; };
+export const normUrl = (u) => {
+  u = String(u || '').trim().replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
+  try {
+    const p = new URL(u);
+    const local = p.hostname === 'localhost' || p.hostname === '127.0.0.1' || p.hostname.endsWith('.onion');
+    if (p.protocol === 'http:' && !local) p.protocol = 'https:';
+    if (p.protocol !== 'https:' && p.protocol !== 'http:') throw new Error('bad protocol');
+    return (p.origin + p.pathname).replace(/\/+$/, '');
+  } catch { return u; }
+};
 export const num = (n) => Number(n || 0).toLocaleString('en-US');
 const FIAT = { usd: '$', eur: '€', gbp: '£', jpy: '¥' };
 export const isFiatUnit = (u) => Object.prototype.hasOwnProperty.call(FIAT, u);

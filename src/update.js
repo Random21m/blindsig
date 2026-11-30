@@ -4,27 +4,43 @@
 import { flushSave, VERSION } from './store.js';
 
 const ok = 'serviceWorker' in navigator && location.protocol !== 'file:';
-const hadController = ok && !!navigator.serviceWorker.controller;
+let hadController = ok && !!navigator.serviceWorker.controller;
 let reg = null;
 
 function showBar(hard) {
   if (document.getElementById('updBar')) return;
   const bar = document.createElement('button');
   bar.id = 'updBar'; bar.className = 'updbar'; bar.textContent = 'New version ready. Tap to update.';
-  bar.onclick = async () => { await flushSave(); if (hard) await clearShell(); location.reload(); };
+  bar.onclick = async () => {
+    if (bar.disabled) return;
+    bar.disabled = true;
+    await flushSave();
+    if (hard) await clearShell();
+    location.reload();
+  };
   document.body.appendChild(bar);
 }
-// last resort when the service worker is stuck on an old copy: drop the cached app files (never the
-// wallet, which lives in IndexedDB) and the worker, then reload from the site
+// last resort when the service worker is stuck on an old copy: verify network reachability and
+// unregister the worker BEFORE dropping caches so an offline tap never bricks the app shell
 async function clearShell() {
-  try { for (const k of await caches.keys()) await caches.delete(k); } catch {}
-  try { await Promise.all(['./', './index.html', './app.js'].map((u) => fetch(u, { cache: 'reload' }))); } catch {} // refresh the browser's own copy too
+  try {
+    const probe = await fetch('./index.html?t=' + Date.now(), { cache: 'reload' });
+    if (!probe.ok) return;
+  } catch { return; }
   try { await reg?.unregister(); } catch {}
+  try { for (const k of await caches.keys()) await caches.delete(k); } catch {}
+  try { await Promise.all(['./', './index.html', './app.js'].map((u) => fetch(u, { cache: 'reload' }))); } catch {}
 }
 // is the live site on a newer version than the one running here?
 async function behind() {
   // true / false, or null when the site couldn't be reached
-  try { const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) return null; return (await r.json()).version !== VERSION; } catch { return null; }
+  try {
+    const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) return null;
+    const j = await r.json();
+    if (!j || typeof j.version !== 'string' || !j.version) return null;
+    return j.version !== VERSION;
+  } catch { return null; }
 }
 // a normal update shows the bar through controllerchange; if the site is newer but nothing is
 // installing after a while, the copy here is stuck, so offer the hard reload instead
@@ -36,7 +52,10 @@ const check = () => reg?.update().catch(() => {});
 
 export function initUpdates() {
   if (!ok) return;
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) showBar(); });
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController) showBar();
+    else hadController = true;
+  });
   navigator.serviceWorker.register('./sw.js').then((r) => {
     reg = r;
     check();
@@ -50,7 +69,7 @@ export async function checkNow() {
   const newer = await behind();
   if (reg) { try { await reg.update(); } catch {} }
   const w = reg && (reg.installing || reg.waiting);
-  if (w) { if (w.state === 'activated') showBar(); return 'found'; }
+  if (w) { if (w.state === 'installed' || w.state === 'activating') showBar(); return 'found'; }
   if (newer === true) { showBar(true); return 'found'; }
   return newer === null ? 'offline' : 'latest';
 }

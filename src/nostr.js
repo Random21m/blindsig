@@ -10,7 +10,7 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import { decode as decodeBolt11 } from 'light-bolt11-decoder';
 import { PaymentRequest, PaymentRequestTransportType, decodePaymentRequest, getEncodedToken, getTokenMetadata, normalizeProofAmounts } from '@cashu/cashu-ts';
-import { S, save, bal, total, mintOf, host, normUrl, fmt } from './store.js';
+import { S, save, getProofs, bal, total, mintOf, host, normUrl, fmt } from './store.js';
 import * as C from './core.js';
 
 export const DEFAULT_RELAYS = ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net'];
@@ -34,44 +34,67 @@ export const seedSk = () => C.seedNostrSk();
 export const seedPk = () => { const sk = seedSk(); return sk ? getPublicKey(sk) : ''; };
 export const nprofile = () => nip19.nprofileEncode({ pubkey: seedPk(), relays: relays().slice(0, 3) });
 
-let signerCache = null;
-export async function signer() {
-  if (signerCache) return signerCache;
-  if (N.signer === 'nsec' && N.nsec) {
-    const sk = hexToBytes(N.nsec);
-    signerCache = withSelfCrypt({ type: 'nsec', sk, pubkey: getPublicKey(sk), sign: async (t) => finalizeEvent(t, sk) });
-  } else if (N.signer === 'nip07' && window.nostr) {
-    const pk = await window.nostr.getPublicKey();
-    const n44 = () => { if (!window.nostr.nip44) throw new Error('your signing extension can’t encrypt (NIP-44)'); return window.nostr.nip44; };
-    signerCache = { type: 'nip07', pubkey: pk, sign: (t) => window.nostr.signEvent(t), enc: (txt) => n44().encrypt(pk, txt), dec: (ct) => n44().decrypt(pk, ct) };
-  } else if (N.signer === 'nip46' && N.bunker) {
-    const bp = await parseBunkerInput(N.bunker.uri);
-    if (!bp) throw new Error('invalid bunker URI');
-    const bs = BunkerSigner.fromBunker(hexToBytes(N.bunker.clientSk), bp, { pool });
-    await bs.connect().catch(() => {});
-    const pk = await bs.getPublicKey();
-    signerCache = { type: 'nip46', pubkey: pk, sign: (t) => bs.signEvent(t), enc: (txt) => bs.nip44Encrypt(pk, txt), dec: (ct) => bs.nip44Decrypt(pk, ct) };
-  } else {
-    const sk = seedSk(); if (!sk) throw new Error('wallet has no seed yet');
-    signerCache = withSelfCrypt({ type: 'seed', sk, pubkey: getPublicKey(sk), sign: async (t) => finalizeEvent(t, sk) });
-  }
-  return signerCache;
+let signerCache = null, signerPromise = null, activeBunker = null;
+function resetSignerCache() {
+  signerCache = null;
+  signerPromise = null;
+  if (activeBunker) { try { activeBunker.close?.(); } catch {} activeBunker = null; }
+}
+export function signer() {
+  if (signerCache) return Promise.resolve(signerCache);
+  if (signerPromise) return signerPromise;
+  signerPromise = (async () => {
+    let sg;
+    if (N.signer === 'nsec' && N.nsec) {
+      const sk = hexToBytes(N.nsec);
+      sg = withSelfCrypt({ type: 'nsec', sk, pubkey: getPublicKey(sk), sign: async (t) => finalizeEvent(t, sk) });
+    } else if (N.signer === 'nip07' && window.nostr) {
+      const pk = await window.nostr.getPublicKey();
+      const n44 = () => { if (!window.nostr.nip44) throw new Error('your signing extension can’t encrypt (NIP-44)'); return window.nostr.nip44; };
+      sg = { type: 'nip07', pubkey: pk, sign: (t) => window.nostr.signEvent(t), enc: (txt) => n44().encrypt(pk, txt), dec: (ct) => n44().decrypt(pk, ct) };
+    } else if (N.signer === 'nip46' && N.bunker) {
+      const bp = await parseBunkerInput(N.bunker.uri);
+      if (!bp) throw new Error('invalid bunker URI');
+      const bs = BunkerSigner.fromBunker(hexToBytes(N.bunker.clientSk), bp, { pool });
+      activeBunker = bs;
+      await bs.connect().catch(() => {});
+      const pk = await bs.getPublicKey();
+      sg = { type: 'nip46', pubkey: pk, sign: (t) => bs.signEvent(t), enc: (txt) => bs.nip44Encrypt(pk, txt), dec: (ct) => bs.nip44Decrypt(pk, ct) };
+    } else {
+      const sk = seedSk(); if (!sk) throw new Error('wallet has no seed yet');
+      sg = withSelfCrypt({ type: 'seed', sk, pubkey: getPublicKey(sk), sign: async (t) => finalizeEvent(t, sk) });
+    }
+    signerCache = sg;
+    return sg;
+  })().finally(() => { signerPromise = null; });
+  return signerPromise;
 }
 // NIP-44 encryption to our own key (NIP-60 wallet data), for signers that hold the key here
 function withSelfCrypt(sg) {
   const ck = nip44.getConversationKey(sg.sk, sg.pubkey);
   return { ...sg, enc: async (txt) => nip44.encrypt(txt, ck), dec: async (ct) => nip44.decrypt(ct, ck) };
 }
-export function setSigner(type, data) {
-  N.signer = type;
+export async function setSigner(type, data) {
+  let nextNsec = '', nextBunker = null;
   if (type === 'nsec') {
-    const d = nip19.decode(data.trim());
+    const d = nip19.decode(String(data || '').trim());
     if (d.type !== 'nsec') throw new Error('not an nsec');
-    N.nsec = bytesToHex(d.data);
+    nextNsec = bytesToHex(d.data);
+  } else if (type === 'nip46') {
+    const uri = String(data || '').trim();
+    const bp = await parseBunkerInput(uri);
+    if (!bp) throw new Error('invalid bunker URI');
+    nextBunker = { uri, clientSk: bytesToHex(generateSecretKey()) };
+  } else if (type === 'nip07') {
+    if (!window.nostr) throw new Error('no NIP-07 signing extension found');
+  } else if (type !== 'seed') {
+    throw new Error('unknown signer');
   }
-  if (type === 'nip46') N.bunker = { uri: data.trim(), clientSk: bytesToHex(generateSecretKey()) };
-  if (type === 'nip07' && !window.nostr) throw new Error('no NIP-07 signing extension found');
-  signerCache = null; save();
+  N.signer = type;
+  N.nsec = nextNsec;
+  N.bunker = nextBunker;
+  resetSignerCache();
+  save();
   emit('signer');
 }
 export const npubOf = (pk) => nip19.npubEncode(pk);
@@ -80,7 +103,7 @@ export function nsecOfSigner() {
   if (N.signer === 'seed' && seedSk()) return nip19.nsecEncode(seedSk());
   return '';
 }
-C.onSeedChange(() => { signerCache = null; });
+C.onSeedChange(() => { resetSignerCache(); });
 // keys that can sign NUT-20 locked mint quotes (npub.cash locks to your nostr key)
 C.setQuoteKeyProvider(() => {
   const ks = [];
@@ -153,22 +176,27 @@ async function fullySatisfies(req, t, token) {
     return w.isPaymentRequestSatisfied(decodePaymentRequest(req.encoded), proofs, req.amount ? undefined : 1, { privkeys: S.p2pk.map((k) => k.priv) });
   } catch (e) { console.warn('payment request check', e); return false; }
 }
+const incomingBusy = new Set();
 async function incoming(token, req, payload) {
-  if (S.history.some((h) => h.token === token)) return;
-  let t; try { t = C.parseToken(token); } catch { return; }
-  const ok = await fullySatisfies(req, t, token);
-  const h = C.H({ kind: 'ecash-in', amount: t.amount, unit: t.unit, mint: t.mint, status: 'pending', token, memo: payload?.memo || (req ? 'payment request' : 'nostr message'), prId: req?.id, ...(req && !ok ? { warn: 'short' } : {}) });
-  if (req) { req.payments = [...(req.payments || []), h.id]; save(); }
-  const known = !!mintOf(t.mint);
-  if (S.pr.auto && known && ok) {
-    try { await C.receiveEcash(t); emit('received', h); return; } catch (e) { console.warn(e); }
-  }
-  emit('incoming', h);
+  if (incomingBusy.has(token) || S.history.some((h) => h.token === token)) return;
+  incomingBusy.add(token);
+  try {
+    let t; try { t = C.parseToken(token); } catch { return; }
+    const known = !!mintOf(t.mint);
+    // Never auto-fetch mint metadata for unknown mints from unauthenticated incoming DMs (SSRF/IP-leak protection)
+    const ok = known ? await fullySatisfies(req, t, token) : satisfies(req, t);
+    const h = C.H({ kind: 'ecash-in', amount: t.amount, unit: t.unit, mint: t.mint, status: 'pending', token, memo: payload?.memo || (req ? 'payment request' : 'nostr message'), prId: req?.id, ...(req && !ok ? { warn: 'short' } : {}) });
+    if (req) { req.payments = [...(req.payments || []), h.id]; save(); }
+    if (S.pr.auto && known && ok) {
+      try { await C.receiveEcash(t); emit('received', h); return; } catch (e) { console.warn(e); }
+    }
+    emit('incoming', h);
+  } finally { incomingBusy.delete(token); }
 }
 
 /* ---------------- payment requests (NUT-18) ---------------- */
 export function createRequest({ amount, unit = S.unit, memo, mint, lock } = {}) {
-  const id = Math.random().toString(16).slice(2, 10);
+  const id = bytesToHex(crypto.getRandomValues(new Uint8Array(8)));
   let nut10;
   if (lock) { const k = C.currentP2pk() || C.newP2pkKey(); nut10 = { kind: 'P2PK', data: k.pub, tags: [] }; }
   const transport = [{ type: PaymentRequestTransportType.NOSTR, target: nprofile(), tags: [['n', '17']] }];
@@ -211,6 +239,24 @@ export async function payRequest(r, amount, { deliver } = {}) {
   if (!r.transport && !deliver) throw new Error('this request has no way to deliver the payment');
   if (!requestMintOk(r, S.active)) throw new Error('select one of the mints the request accepts');
   if (r.unit !== S.unit) throw new Error(`the request is in ${r.unit}; switch unit first`);
+  // Validate transport target BEFORE swapping/spending proofs
+  let postUrl = null, nostrPk = null, nostrRelays = [];
+  if (r.transport) {
+    if (r.transport.type === 'post') {
+      let u;
+      try { u = new URL(r.transport.target); } catch { throw new Error('invalid payment request endpoint'); }
+      const onion = u.hostname.toLowerCase().endsWith('.onion');
+      if (u.protocol !== 'https:' && !(onion && u.protocol === 'http:')) throw new Error('payment request endpoint must use HTTPS');
+      if (u.username || u.password) throw new Error('invalid payment request endpoint');
+      postUrl = u.href;
+    } else {
+      let d;
+      try { d = nip19.decode(r.transport.target); } catch { throw new Error('invalid Nostr recipient in payment request'); }
+      if (d.type === 'nprofile') { nostrPk = d.data.pubkey; nostrRelays = (d.data.relays || []).filter((x) => /^wss:\/\//i.test(x)); }
+      else if (d.type === 'npub') { nostrPk = d.data; }
+      else throw new Error('invalid Nostr recipient in payment request');
+    }
+  }
   const fee = requestFee(r, S.active);
   const h = await C.sendEcash(amount + fee, { memo: r.memo || 'payment request', lockTo: r.lock || undefined });
   if (fee) { h.fee = (h.fee || 0) + fee; save(); }
@@ -221,14 +267,11 @@ export async function payRequest(r, amount, { deliver } = {}) {
   try {
     if (!r.transport) { await deliver(h.token); h.memo = r.memo || 'shop terminal'; save(); return h; }
     if (r.transport.type === 'post') {
-      const res = await fetch(r.transport.target, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+      const res = await fetch(postUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
       if (!res.ok) throw new Error('recipient returned ' + res.status);
     } else {
-      const d = nip19.decode(r.transport.target);
-      const pk = d.type === 'nprofile' ? d.data.pubkey : d.data;
-      const extra = d.type === 'nprofile' ? d.data.relays || [] : [];
-      const ev = nip17.wrapEvent(seedSk() || generateSecretKey(), { publicKey: pk }, body);
-      await publish(ev, extra);
+      const ev = nip17.wrapEvent(seedSk() || generateSecretKey(), { publicKey: nostrPk }, body);
+      await publish(ev, nostrRelays);
     }
     h.status = 'pending'; h.memo = 'payment request'; save();
     return h;
@@ -307,12 +350,15 @@ export async function npcSync() {
       totalQ = j.metadata?.total || 0; offset += page.length;
       for (const qt of page) {
         latest = Math.max(latest, qt.paidAt || qt.createdAt || 0);
+        if (!qt.mintUrl || !/^https:\/\//i.test(String(qt.mintUrl).trim())) continue;
         const mint = normUrl(qt.mintUrl);
         if (S.history.some((h) => h.quote === qt.quoteId && h.mint === mint)) continue;
-        if (!mintOf(mint)) await C.addMint(mint).catch(() => {});
+        // Only auto-claim from mints already trusted by the user (or their configured npub.cash mint)
+        const trusted = !!mintOf(mint) || (S.npc.mint && normUrl(S.npc.mint) === mint);
+        if (trusted && !mintOf(mint)) await C.addMint(mint).catch(() => {});
         const h = C.H({ kind: 'ln-in', amount: qt.amount, unit: 'sat', mint, status: 'pending', quote: qt.quoteId, request: qt.request, expiry: qt.expiresAt, memo: 'Lightning address' });
         added++;
-        if (S.npc.auto) { const st = await C.checkInvoice(h).catch(() => 'pending'); if (st === 'done') emit('received', h); }
+        if (S.npc.auto && trusted && mintOf(mint)) { const st = await C.checkInvoice(h).catch(() => 'pending'); if (st === 'done') emit('received', h); }
       }
       if (!page.length) break;
     } while (offset < totalQ);
@@ -366,7 +412,13 @@ async function npcUsernameCall(name, token) {
 export const npcUsernameQuote = (name) => npcUsernameCall(name);
 // npub.cash checks the token's mint letter for letter and reads tokens with an older cashu-ts, so pay
 // with a classic (cashuA, full keyset ids) token carrying the mint address exactly as it was asked for
-const b64url = (str) => btoa(String.fromCharCode(...new TextEncoder().encode(str))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+// chunked base64url: avoids call-stack overflow on large proof arrays
+const b64url = (str) => {
+  const u8 = new TextEncoder().encode(str);
+  let bin = '';
+  for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
 const plainAmount = (a) => (a && typeof a === 'object' && a.toNumber ? a.toNumber() : Number(a));
 function classicToken(mint, proofs, unit, memo) {
   const ps = proofs.map((p) => ({ id: p.id, amount: plainAmount(p.amount), secret: p.secret, C: p.C, ...(p.witness ? { witness: typeof p.witness === 'string' ? p.witness : JSON.stringify(p.witness) } : {}) }));
@@ -406,7 +458,10 @@ export const ODELL = '04c915daefee38317fa734444acee390a8269fe5810b2241e5e6dd343d
 
 /* ---------------- Nostr Wallet Connect (NIP-47) ---------------- */
 const NWC_METHODS = ['pay_invoice', 'make_invoice', 'get_balance', 'get_info', 'list_transactions', 'lookup_invoice'];
+const NWC_WINDOW = 300; // accept NWC requests within ±5 minutes to block replays after eviction
 let nwcSub = null;
+let nwcQueue = Promise.resolve();
+const enqueueNwc = (fn) => { const p = nwcQueue.then(fn, fn); nwcQueue = p.then(() => {}, () => {}); return p; };
 export function nwcNewConnection(allowance = 1000) {
   const wsk = generateSecretKey(), csk = generateSecretKey();
   S.nwc.conn = { walletSk: bytesToHex(wsk), walletPk: getPublicKey(wsk), secret: bytesToHex(csk), clientPk: getPublicKey(csk), allowance, allowanceLeft: allowance, created: Date.now() };
@@ -422,21 +477,35 @@ export async function startNwc() {
     const info = finalizeEvent({ kind: 13194, created_at: now(), content: NWC_METHODS.join(' '), tags: [['encryption', 'nip44_v2 nip04']] }, wsk);
     await publish(info);
   } catch (e) { console.warn('nwc info', e); }
-  const seen = new Set(S.nwc.seen);
-  nwcSub = pool.subscribeMany(relays(), { kinds: [23194], authors: [c.clientPk], '#p': [c.walletPk], since: now() - 3600 }, {
+  // Normalize seen entries as { id, t } and prune by clock window rather than a fixed count
+  const seenList = (S.nwc.seen || []).map((x) => (typeof x === 'string' ? { id: x, t: now() } : x)).filter((x) => x && x.id && x.t > now() - NWC_WINDOW * 2);
+  const seen = new Set(seenList.map((x) => x.id));
+  const createdSec = Math.floor((c.created || 0) / 1000);
+  nwcSub = pool.subscribeMany(relays(), { kinds: [23194], authors: [c.clientPk], '#p': [c.walletPk], since: Math.max(createdSec, now() - NWC_WINDOW) }, {
     onevent: async (ev) => {
-      // only the app this connection was made for may give orders: a relay that ignores the
-      // `authors` filter mustn't let anyone else spend the allowance
+      // Only accept events from this connection's client key within the fresh replay window
       if (!S.nwc.enabled || seen.has(ev.id) || ev.pubkey !== S.nwc.conn?.clientPk || ev.pubkey !== c.clientPk) return;
-      seen.add(ev.id); S.nwc.seen = [...seen].slice(-300); save();
+      const curNow = now();
+      if (ev.created_at < createdSec || Math.abs(curNow - ev.created_at) > NWC_WINDOW) return;
+      const expTag = (ev.tags.find((t) => t[0] === 'expiration') || [])[1];
+      if (expTag && Number(expTag) <= curNow) return;
+      seen.add(ev.id);
+      seenList.push({ id: ev.id, t: ev.created_at });
+      const cutoff = curNow - NWC_WINDOW * 2;
+      S.nwc.seen = seenList.filter((x) => x.t > cutoff);
+      save();
       const enc = (ev.tags.find((t) => t[0] === 'encryption') || [])[1] === 'nip44_v2' ? 'nip44' : 'nip04';
       let cmd;
       try {
         const txt = enc === 'nip44' ? nip44.decrypt(ev.content, nip44.getConversationKey(wsk, ev.pubkey)) : nip04.decrypt(wsk, ev.pubkey, ev.content);
         cmd = JSON.parse(txt);
       } catch { return; }
+      if (!cmd || typeof cmd !== 'object' || typeof cmd.method !== 'string') return;
       let res;
-      try { res = await nwcHandle(cmd); } catch (e) { res = { result_type: cmd.method, error: { code: 'INTERNAL', message: String(e.message || e) } }; }
+      try {
+        const mutating = cmd.method === 'pay_invoice' || cmd.method === 'make_invoice';
+        res = mutating ? await enqueueNwc(() => nwcHandle(cmd, c)) : await nwcHandle(cmd, c);
+      } catch (e) { res = { result_type: cmd.method, error: { code: 'INTERNAL', message: String(e.message || e) } }; }
       const body = JSON.stringify(res);
       const content = enc === 'nip44' ? nip44.encrypt(body, nip44.getConversationKey(wsk, ev.pubkey)) : nip04.encrypt(wsk, ev.pubkey, body);
       const tags = [['p', ev.pubkey], ['e', ev.id]]; if (enc === 'nip44') tags.push(['encryption', 'nip44_v2']);
@@ -454,37 +523,49 @@ function nwcTx(h) {
     created_at: Math.floor(h.ts / 1000), settled_at: h.status === 'done' ? Math.floor(h.ts / 1000) : null, expires_at: h.expiry || undefined,
   };
 }
-async function nwcHandle(cmd) {
-  const m = cmd.method, p = cmd.params || {}, c = S.nwc.conn;
+async function nwcHandle(cmd, conn) {
+  const m = cmd.method, p = (cmd.params && typeof cmd.params === 'object') ? cmd.params : {}, c = S.nwc.conn;
   const err = (code, message) => ({ result_type: m, error: { code, message } });
-  if (m === 'get_info') return { result_type: m, result: { alias: 'blindsig', color: '#72d99b', pubkey: c.walletPk, network: 'mainnet', block_height: 1, block_hash: '', methods: NWC_METHODS } };
+  if (!S.nwc.enabled || !c || (conn && c !== conn)) return err('UNAUTHORIZED', 'connection revoked');
+  if (m === 'get_info') return { result_type: m, result: { alias: 'blindsig', color: '#6ee29b', pubkey: c.walletPk, network: 'mainnet', block_height: 1, block_hash: '', methods: NWC_METHODS } };
   if (m === 'get_balance') return { result_type: m, result: { balance: total('sat') * 1000 } };
   if (m === 'pay_invoice') {
-    if (!S.active) return err('INTERNAL', 'no active mint');
-    const q = await C.quoteInvoice(String(p.invoice).toLowerCase(), S.active, 'sat');
-    const need = q.amount.toNumber() + q.fee_reserve.toNumber();
+    const mint = S.active;
+    if (!mint) return err('INTERNAL', 'no active mint');
+    if (typeof p.invoice !== 'string' || !p.invoice.trim()) return err('OTHER', 'invoice required');
+    const q = await C.quoteInvoice(p.invoice.trim().toLowerCase(), mint, 'sat');
+    // Re-check connection & active mint after awaiting quote (prevents revoked connection or mint-switch race)
+    if (!S.nwc.enabled || S.nwc.conn !== c || S.active !== mint) return err('UNAUTHORIZED', 'connection or active mint changed');
+    const w = await C.walletFor(mint, 'sat');
+    let estInFee = 0;
+    try { estInFee = w.getFeesForProofs(getProofs(mint, 'sat').slice(0, 8)).toNumber(); } catch {}
+    const need = q.amount.toNumber() + q.fee_reserve.toNumber() + estInFee;
     if (need > c.allowanceLeft) return err('QUOTA_EXCEEDED', `allowance left: ${c.allowanceLeft} sat`);
-    if (need > bal(S.active, 'sat')) return err('INSUFFICIENT_BALANCE', 'not enough balance at the active mint');
+    if (need > bal(mint, 'sat')) return err('INSUFFICIENT_BALANCE', 'not enough balance at the active mint');
     // take it off the allowance before paying, so requests that arrive together can't each spend it
     c.allowanceLeft -= need; save();
     let h;
-    try { h = await C.payInvoice(q, 'Nostr Wallet Connect', S.active, 'sat'); }
-    catch (e) { c.allowanceLeft += need; save(); throw e; } // nothing was paid
+    try { h = await C.payInvoice(q, 'Nostr Wallet Connect', mint, 'sat'); }
+    catch (e) { c.allowanceLeft = Math.min(c.allowance, c.allowanceLeft + need); save(); throw e; } // nothing was paid
     // still in flight: keep it reserved until we know
     if (h.status !== 'done') return err('INTERNAL', 'payment pending');
-    c.allowanceLeft = Math.max(0, c.allowanceLeft + need - h.amount - (h.fee || 0)); save();
+    c.allowanceLeft = Math.min(c.allowance, Math.max(0, c.allowanceLeft + need - h.amount - (h.fee || 0))); save();
     return { result_type: m, result: { preimage: h.preimage || '', fees_paid: (h.fee || 0) * 1000 } };
   }
   if (m === 'make_invoice') {
-    if (!S.active) return err('INTERNAL', 'no active mint');
+    const mint = S.active;
+    if (!mint) return err('INTERNAL', 'no active mint');
     const sats = Math.floor(Number(p.amount) / 1000);
-    if (!sats) return err('OTHER', 'amount required');
-    const h = await C.createInvoice(sats, S.active, 'sat', p.description || 'Nostr Wallet Connect');
+    if (!Number.isSafeInteger(sats) || sats <= 0) return err('OTHER', 'positive amount required');
+    const desc = typeof p.description === 'string' ? p.description.slice(0, 200) : 'Nostr Wallet Connect';
+    const h = await C.createInvoice(sats, mint, 'sat', desc || 'Nostr Wallet Connect');
     watchInvoice(h);
     return { result_type: m, result: nwcTx(h) };
   }
   if (m === 'list_transactions') {
-    const from = p.from || 0, until = p.until || now(), lim = p.limit || 10, off = p.offset || 0;
+    const from = Math.max(0, Number(p.from) || 0), until = Number(p.until) || now();
+    const lim = Math.min(100, Math.max(0, Math.floor(Number(p.limit) || 10)));
+    const off = Math.max(0, Math.floor(Number(p.offset) || 0));
     const list = S.history.filter((h) => h.kind.startsWith('ln') && h.unit === 'sat')
       .filter((h) => { const t = h.ts / 1000; return t >= from && t <= until; })
       .filter((h) => !p.type || (p.type === 'incoming') === (h.kind === 'ln-in'))
@@ -493,8 +574,10 @@ async function nwcHandle(cmd) {
     return { result_type: m, result: { transactions: list } };
   }
   if (m === 'lookup_invoice') {
-    const hash = p.payment_hash || (p.invoice ? payHash(p.invoice) : null);
-    const h = S.history.find((x) => x.request && (x.request === p.invoice || payHash(x.request) === hash));
+    const inv = typeof p.invoice === 'string' && p.invoice.trim() ? p.invoice.trim() : '';
+    const hash = (typeof p.payment_hash === 'string' && p.payment_hash.trim()) || (inv ? payHash(inv) : null);
+    if (!inv && !hash) return err('NOT_FOUND', 'invoice or payment_hash required');
+    const h = S.history.find((x) => x.request && ((inv && x.request === inv) || (hash && payHash(x.request) === hash)));
     return h ? { result_type: m, result: nwcTx(h) } : err('NOT_FOUND', 'invoice not found');
   }
   return err('NOT_IMPLEMENTED', 'method not supported');
@@ -516,15 +599,29 @@ const parseReview = (content) => {
   const r = parseInt(m[1], 10);
   return { rating: r >= 1 && r <= 5 ? r : null, comment: m[2].trim() };
 };
-const uTag = (ev) => ev.tags.filter((t) => t[0] === 'u' && t[1] && (t[2] === 'cashu' || t.length >= 2)).map((t) => normUrl(t[1]));
+const uTag = (ev) => ev.tags
+  .filter((t) => t[0] === 'u' && typeof t[1] === 'string' && t[1].trim() && (!t[2] || t[2] === 'cashu'))
+  .map((t) => {
+    try {
+      const u = new URL(normUrl(t[1]));
+      return u.protocol === 'https:' && u.hostname ? (u.origin + u.pathname).replace(/\/+$/, '') : '';
+    } catch { return ''; }
+  }).filter(Boolean);
 export async function discoverMints() {
   const [ann, recs] = await Promise.all([
     pool.querySync(relays(), { kinds: [38172], limit: 2000 }, { maxWait: 6000 }),
     pool.querySync(relays(), { kinds: [38000], '#k': ['38172'], limit: 3000 }, { maxWait: 6000 }),
   ]);
   const map = new Map();
-  const get = (url) => { if (!map.has(url)) map.set(url, { url, reviews: [], announced: false, info: null }); return map.get(url); };
-  for (const ev of ann) for (const u of uTag(ev)) { if (!/^https?:\/\//.test(u)) continue; const m = get(u); m.announced = true; try { m.info = ev.content ? JSON.parse(ev.content) : m.info; } catch {} }
+  const get = (url) => { if (!map.has(url)) map.set(url, { url, reviews: [], announced: false, info: null, _at: 0 }); return map.get(url); };
+  for (const ev of ann) for (const u of uTag(ev)) {
+    const m = get(u); m.announced = true;
+    // Only take mint info from events whose `d` tag matches the mint pubkey or newer authoritative announcements
+    const dTag = (ev.tags.find((t) => t[0] === 'd') || [])[1];
+    if (dTag && dTag === ev.pubkey && ev.created_at >= m._at) {
+      try { const parsed = ev.content ? JSON.parse(ev.content) : null; if (parsed && typeof parsed === 'object') { m.info = parsed; m._at = ev.created_at; } } catch {}
+    }
+  }
   const latest = new Map(); // one review per author per mint
   for (const ev of recs) for (const u of uTag(ev)) {
     if (!/^https?:\/\//.test(u)) continue;
@@ -660,9 +757,12 @@ async function redeemNutzap(ev) {
     const tag = (k) => (ev.tags.find((t) => t[0] === k) || [])[1];
     const url = normUrl(tag('u') || ''), unit = tag('unit') || 'sat';
     const proofs = ev.tags.filter((t) => t[0] === 'proof').map((t) => { try { return JSON.parse(t[1]); } catch { return null; } }).filter(Boolean);
-    const done = () => { NZ.seen = [ev.id, ...NZ.seen].slice(0, 500); NZ.since = Math.max(NZ.since || 0, ev.created_at); save(); };
+    // Clamp NZ.since to now() so a forged future created_at can never poison nutzap sync permanently
+    const done = () => { NZ.seen = [ev.id, ...NZ.seen].slice(0, 500); NZ.since = Math.max(NZ.since || 0, Math.min(now(), ev.created_at)); save(); };
     if (!url || !proofs.length || !mintOf(url)) return done(); // only from mints we listed
-    const t = C.parseToken(getEncodedToken({ mint: url, proofs, unit, memo: ev.content || undefined }));
+    let t;
+    try { t = C.parseToken(getEncodedToken({ mint: url, proofs, unit, memo: ev.content || undefined })); }
+    catch { return done(); } // malformed proof payload: mark done so it doesn't error forever
     let h;
     // a network hiccup: try again next time; anything else (spent, not our key, bad proofs): give up on it
     try { h = await C.receiveEcash(t); } catch (e) { if (!/fetch|network|timeout|offline/i.test(e.message || '')) done(); throw e; }
@@ -675,15 +775,15 @@ export async function nutzapInfo(target) {
   const d = nip19.decode(target.trim().replace(/^nostr:/i, ''));
   const pk = d.type === 'npub' ? d.data : d.type === 'nprofile' ? d.data.pubkey : null;
   if (!pk) throw new Error('not an npub');
-  const extra = d.type === 'nprofile' ? d.data.relays || [] : [];
+  const extra = d.type === 'nprofile' ? (d.data.relays || []).filter((x) => /^wss:\/\//i.test(x)) : [];
   const evs = await pool.querySync([...new Set([...relays(), ...extra])], { kinds: [10019], authors: [pk] }, { maxWait: 5000 });
   const ev = evs.sort((a, b) => b.created_at - a.created_at)[0];
   const key = ev && (ev.tags.find((t) => t[0] === 'pubkey') || [])[1];
-  if (!ev || !key) return { pk, ok: false };
+  if (!ev || !key || !/^(02|03)?[0-9a-f]{64}$/i.test(key)) return { pk, ok: false };
   return {
     pk, ok: true, key: lockKeyOf(key),
-    mints: ev.tags.filter((t) => t[0] === 'mint' && (!t[2] || t.slice(2).includes('sat'))).map((t) => normUrl(t[1])),
-    relays: ev.tags.filter((t) => t[0] === 'relay').map((t) => t[1]),
+    mints: ev.tags.filter((t) => t[0] === 'mint' && t[1] && (!t[2] || t.slice(2).includes('sat'))).map((t) => normUrl(t[1])),
+    relays: ev.tags.filter((t) => t[0] === 'relay' && /^wss:\/\//i.test(t[1] || '')).map((t) => t[1]),
   };
 }
 // the mint to send from: one they accept where we have enough
@@ -692,13 +792,8 @@ export function nutzapMint(info, amount) {
   return ok.includes(S.active) ? S.active : ok.sort((a, b) => bal(b, 'sat') - bal(a, 'sat'))[0] || null;
 }
 export async function sendNutzap(info, amount, comment, url) {
-  const prev = S.active, prevUnit = S.unit;
-  let h;
-  try {
-    C.selectMint(url); S.unit = 'sat';
-    // locked to their key; if they never redeem it, it comes back to us after a week
-    h = await C.sendEcash(amount, { lockTo: info.key, returnAfter: 7 * 864e5, memo: comment || undefined });
-  } finally { C.selectMint(prev); S.unit = prevUnit; save(); }
+  // Pass mint & unit explicitly so we never mutate global S.active / S.unit across await
+  const h = await C.sendEcash(amount, { mint: url, unit: 'sat', lockTo: info.key, returnAfter: 7 * 864e5, memo: comment || undefined });
   const proofs = (await C.tokenProofs(h.token, url, 'sat')).map((p) => ({ id: p.id, amount: p.amount.toNumber ? p.amount.toNumber() : Number(p.amount), secret: p.secret, C: p.C }));
   const sg = await signer();
   const ev = await sg.sign({ kind: 9321, created_at: now(), content: comment || '', tags: [...proofs.map((p) => ['proof', JSON.stringify(p)]), ['u', url], ['unit', 'sat'], ['p', info.pk]] });
@@ -713,7 +808,7 @@ let npcTimer = null;
 const hooks = [];
 export const onLifecycle = (start, stop) => hooks.push({ start, stop });
 export function stopAll() {
-  stopped = true; stopInbox(); stopNwc(); stopNutzaps(); clearInterval(npcTimer); npcDisconnect();
+  stopped = true; stopInbox(); stopNwc(); stopNutzaps(); clearInterval(npcTimer); npcDisconnect(); resetSignerCache();
   hooks.forEach((h) => { try { h.stop(); } catch {} });
 }
 export function startAll() {

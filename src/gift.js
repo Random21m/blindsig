@@ -144,10 +144,14 @@ export async function drawTip(canvas, o) {
   const box = 860, bx = (W - box) / 2, by = 610;
   g.save(); g.shadowColor = 'rgba(0,0,0,.35)'; g.shadowBlur = 40; g.shadowOffsetY = 12; g.fillStyle = '#f7f3ea'; round(g, bx, by, box, box, 40); g.fill(); g.restore();
   if (o.address) {
-    const qr = QRCode.create('lightning:' + o.address, { errorCorrectionLevel: 'M' }), n = qr.modules.size;
-    const m = Math.floor((box - 120) / n), q = m * n, qx = Math.round(bx + (box - q) / 2), qy = Math.round(by + (box - q) / 2);
-    g.fillStyle = '#121212';
-    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.modules.get(r, c)) g.fillRect(qx + c * m, qy + r * m, m, m);
+    try {
+      const qr = QRCode.create('lightning:' + o.address, { errorCorrectionLevel: 'M' }), n = qr.modules.size;
+      const m = Math.floor((box - 120) / n), q = m * n, qx = Math.round(bx + (box - q) / 2), qy = Math.round(by + (box - q) / 2);
+      g.fillStyle = '#121212';
+      for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.modules.get(r, c)) g.fillRect(qx + c * m, qy + r * m, m, m);
+    } catch {
+      g.fillStyle = '#5b5b5b'; g.font = `500 40px ${SANS}`; g.fillText(o.words.none, W / 2, by + box / 2 + 15);
+    }
   } else {
     g.fillStyle = '#5b5b5b'; g.font = `500 44px ${SANS}`; g.fillText(o.words.none, W / 2, by + box / 2 + 15);
   }

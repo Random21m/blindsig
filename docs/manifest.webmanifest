@@ -29,7 +29,7 @@
   "protocol_handlers": [
     {
       "protocol": "web+cashu",
-      "url": "./?token=%s"
+      "url": "./#token=%s"
     }
   ],
   "id": "./",

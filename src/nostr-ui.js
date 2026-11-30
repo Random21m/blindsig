@@ -50,7 +50,13 @@ export function nostrUI(x) {
         if (n.enabled) { try { await N.npcRefresh(); } catch (e) { toast(niceErr(e), 'err'); } }
         N.startAll(); lnaddr();
       });
-      $('#hs', b).onchange = (e) => { const v = e.target.value.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, ''); if (v) { n.host = v; n.address = ''; n.lastCheck = 0; save(); if (n.enabled) N.npcRefresh().then(lnaddr).catch((er) => toast(niceErr(er), 'err')); } };
+      $('#hs', b).onchange = (e) => {
+        const v = e.target.value.trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+        if (!v || !/^[a-z0-9.-]+(?::\d+)?$/i.test(v)) { toast('Invalid server host', 'err'); return; }
+        n.host = v; n.address = ''; n.lastCheck = 0; save();
+        N.startAll();
+        if (n.enabled) N.npcRefresh().then(lnaddr).catch((er) => toast(niceErr(er), 'err'));
+      };
       if (!n.enabled) return;
       if (!n.address) N.npcRefresh().then(() => { const a = $('#addr', b); if (a) a.textContent = n.address; }).catch((e) => toast(niceErr(e), 'err'));
       $('#cpa', b).onclick = () => copy(n.address, 'Address copied');
@@ -128,14 +134,14 @@ export function nostrUI(x) {
       <button class="btn wide" id="wo">Crawl ODELL’s web of trust</button><p class="dim small" id="wp"></p>`, (b) => {
       const cnp = $('#cnp', b); if (cnp) cnp.onclick = () => copy(N.npubOf(pk), 'npub copied');
       const cns = $('#cns', b); if (cns) cns.onclick = () => copy(N.nsecOfSigner(), 'nsec copied. Keep it secret.');
-      $$('input[name=sg]', b).forEach((r) => (r.onchange = () => {
+      $$('input[name=sg]', b).forEach((r) => (r.onchange = async () => {
         const v = r.value, box = $('#sgx', b);
-        if (v === 'seed') { N.setSigner('seed'); nostr(); return; }
-        if (v === 'nip07') { try { N.setSigner('nip07'); nostr(); } catch (e) { toast(niceErr(e), 'err'); nostr(); } return; }
+        if (v === 'seed') { await N.setSigner('seed'); nostr(); return; }
+        if (v === 'nip07') { try { await N.setSigner('nip07'); nostr(); } catch (e) { toast(niceErr(e), 'err'); nostr(); } return; }
         box.innerHTML = `<form class="addm" id="sf"><input id="sv" class="field" placeholder="${v === 'nsec' ? 'nsec1…' : 'bunker://…'}" autocapitalize="off" autocomplete="off"><button class="btn primary">Use</button></form>`;
         $('#sf', b).onsubmit = async (e) => {
           e.preventDefault();
-          try { N.setSigner(v, $('#sv', b).value); await N.signer(); toast('Signer updated'); nostr(); } catch (er) { toast(niceErr(er), 'err'); }
+          try { await N.setSigner(v, $('#sv', b).value); await N.signer(); toast('Signer updated'); nostr(); } catch (er) { toast(niceErr(er), 'err'); }
         };
       }));
       $$('.keys button', b).forEach((x2) => (x2.onclick = () => { S.nostr.relays = N.relays().filter((r) => r !== x2.dataset.r); save(); N.startAll(); nostr(); }));

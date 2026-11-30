@@ -10,8 +10,30 @@ import { bech32 } from '@scure/base';
 import { decode as decodeBolt11 } from 'light-bolt11-decoder';
 import { bytesToHex, hexToBytes, randomBytes } from '@noble/hashes/utils.js';
 import {
-  S, save, getProofs, setProofs, addProofs, sum, bal, mintOf, host, uid, normUrl, fmt,
+  S, save, flushSave, getProofs, setProofs, addProofs, sum, bal, mintOf, host, uid, normUrl, fmt,
 } from './store.js';
+
+// Per-(mint, unit) async mutex to serialize proof-mutating operations and prevent concurrent
+// snapshots from clobbering newly received proofs or double-spending the same inputs.
+const proofLocks = new Map();
+export function withProofLock(url, unit, fn) {
+  const k = `${url}|${unit}`;
+  const prev = proofLocks.get(k) || Promise.resolve();
+  const next = prev.then(fn, fn);
+  const settled = next.then(() => {}, () => {});
+  proofLocks.set(k, settled);
+  settled.then(() => { if (proofLocks.get(k) === settled) proofLocks.delete(k); });
+  return next;
+}
+// Delta proof replacement: removes only exact spent input secrets and appends new proofs,
+// preserving any concurrent receives that landed while a mint request was in flight.
+function replaceProofs(url, unit, removed, added = []) {
+  const drop = new Set((removed || []).map((p) => p.secret));
+  const cur = getProofs(url, unit).filter((p) => !drop.has(p.secret));
+  const seen = new Set(cur.map((p) => p.secret));
+  const fresh = (added || []).filter((p) => !seen.has(p.secret));
+  setProofs(url, [...cur, ...fresh], unit);
+}
 
 // a mint that stops answering gets 45 s, not the library's 5 minutes. A Lightning payment that is
 // still running after that is not lost: it is recorded as in flight and settles later.
@@ -30,7 +52,15 @@ export const counterSource = {
   async snapshot() { return { ...S.counters }; },
   async setNext(id, n) { S.counters[id] = n; save(); },
 };
-export function setSeed(m) { S.mnemonic = m; save(); SEED = mnemonicToSeedSync(m); wallets.clear(); seedListeners.forEach((f) => f()); }
+export function setSeed(m, { resetCounters = true } = {}) {
+  const changed = S.mnemonic && S.mnemonic !== m;
+  S.mnemonic = m;
+  if (changed && resetCounters) S.counters = {};
+  save();
+  SEED = mnemonicToSeedSync(m);
+  wallets.clear();
+  seedListeners.forEach((f) => f());
+}
 const seedListeners = [];
 export const onSeedChange = (f) => seedListeners.push(f);
 // nostr key derived like cashu.me: first 32 bytes of the BIP39 seed
@@ -348,10 +378,19 @@ export async function checkSignatures(t) {
   try { w = await walletFor(t.mint, t.unit); } catch { return { state: 'unknown' }; }
   let proofs;
   try { proofs = w.decodeToken(t.str).proofs; } catch { return { state: 'unknown' }; }
+  if (!proofs.length) return { state: 'bad', offline: !!w.fromCache };
+  // Reject duplicate proof secrets (prevents offline amount inflation via repeated proofs)
+  if (new Set(proofs.map((p) => p.secret)).size !== proofs.length) return { state: 'bad', offline: !!w.fromCache };
+  // Verify every proof's keyset matches the token's claimed unit (prevents cross-unit inflation)
+  for (const id of new Set(proofs.map((p) => p.id))) {
+    try { await w.keyChain.ensureKeysetKeys(id); } catch {}
+    let ks; try { ks = w.keyChain.getKeyset(id); } catch {}
+    if (!ks) return { state: 'unknown', offline: !!w.fromCache };
+    if (ks.unit && ks.unit !== t.unit) return { state: 'bad', offline: !!w.fromCache };
+  }
   const signed = proofs.filter((p) => p.dleq);
   if (!signed.length) return { state: 'none', offline: !!w.fromCache };
   for (const id of new Set(signed.map((p) => p.id))) {
-    try { await w.keyChain.ensureKeysetKeys(id); } catch {}
     let ks; try { ks = w.keyChain.getKeyset(id); } catch {}
     if (!ks || !ks.hasKeys) return { state: 'unknown', offline: !!w.fromCache };
   }
@@ -368,29 +407,42 @@ export async function compactToken(token) {
 
 // blind: hide the lock's keys from the mint (P2BK, NUT-28). The receiver's wallet must support it.
 // code: lock with a code instead (HTLC); hash: lock to someone else's hash (their preimage claims it)
-export async function sendEcash(amount, { memo, lockTo, returnAfter, offline, keysetId, blind, code, hash } = {}) {
-  const url = S.active, unit = S.unit, w = await walletFor(url, unit);
-  const before = bal(url, unit);
-  if (amount > before) throw new Error('insufficient balance at this mint');
-  let res;
-  // locked to someone, optionally with a way back: after the locktime our refund key can take it
+export async function sendEcash(amount, { memo, lockTo, returnAfter, offline, keysetId, blind, code, hash, mint, unit: unitOpt } = {}) {
+  const url = mint || S.active, unit = unitOpt || S.unit;
+  if (offline && (lockTo || code || hash || returnAfter > 0)) throw new Error('offline send cannot use locks or expiry');
+  if (returnAfter !== undefined && !(returnAfter > 0)) throw new Error('lock return time must be in the future');
   const htlc = code ? { code, preimage: htlcPreimage(code) } : hash ? { hash: hash.toLowerCase() } : null;
   if (htlc && !htlc.hash) htlc.hash = createHTLCHash(htlc.preimage).hash;
   if (htlc && lockTo) throw new Error('lock to a person or with a code, not both');
   if (htlc && !mintOf(url)?.info?.nuts?.includes('14')) throw new Error('this mint doesn’t support locking with a code');
   // locked to someone else's hash, only they can claim it: without a way back it could be stuck forever
   if (htlc && !htlc.code && !(returnAfter > 0)) throw new Error('Pick when it comes back to you if they don’t claim it.');
-  const refundAt = (lockTo || htlc) && returnAfter > 0 ? Date.now() + returnAfter : 0;
-  if (offline) res = await w.ops.send(amount, getProofs(url, unit)).offlineExactOnly(false).includeFees(false).run();
-  else if (htlc) res = await w.ops.send(amount, getProofs(url, unit)).asP2PK({ pubkey: [], hashlock: htlc.hash, ...(refundAt ? { locktime: Math.ceil(refundAt / 1000), refundKeys: [refundKey().pub] } : {}) }).includeFees(true).run();
-  else if (lockTo) res = await w.ops.send(amount, getProofs(url, unit)).asP2PK({ pubkey: lockTo, ...(refundAt ? { locktime: Math.ceil(refundAt / 1000), refundKeys: [refundKey().pub] } : {}), ...(blind ? { blindKeys: true } : {}) }).includeFees(true).run();
-  else res = await w.send(amount, getProofs(url, unit), { includeFees: true, ...(keysetId ? { keysetId } : {}) });
-  // never record a send unless the token really carries the amount
-  if (!res.send.length || sum(res.send) < amount) throw new Error(offline ? 'no exact match for offline sending' : 'could not prepare the token');
-  setProofs(url, res.keep, unit);
-  // with the mint's signature proofs (NUT-12) the receiver can check the ecash is real, even offline
-  const token = getEncodedToken({ mint: url, proofs: res.send, unit, ...(memo ? { memo } : {}) }, { removeDleq: !S.settings.dleq });
-  return H({ kind: 'ecash-out', amount, unit, fee: Math.max(0, before - sum(res.keep) - amount), mint: url, status: 'pending', token, memo, lockTo, ...(htlc ? { htlc } : {}), ...(lockTo && blind ? { blind: true } : {}), ...(refundAt && !offline ? { refundAt: Math.ceil(refundAt / 1000) * 1000 } : {}) });
+  return withProofLock(url, unit, async () => {
+    const w = await walletFor(url, unit);
+    const inputProofs = getProofs(url, unit);
+    const before = sum(inputProofs);
+    if (amount > before) throw new Error('insufficient balance at this mint');
+    const refundAt = (lockTo || htlc) && returnAfter > 0 ? Date.now() + returnAfter : 0;
+    let res;
+    if (offline) res = await w.ops.send(amount, inputProofs).offlineExactOnly(false).includeFees(false).run();
+    else if (htlc) res = await w.ops.send(amount, inputProofs).asP2PK({ pubkey: [], hashlock: htlc.hash, ...(refundAt ? { locktime: Math.ceil(refundAt / 1000), refundKeys: [refundKey().pub] } : {}) }).includeFees(true).run();
+    else if (lockTo) res = await w.ops.send(amount, inputProofs).asP2PK({ pubkey: lockTo, ...(refundAt ? { locktime: Math.ceil(refundAt / 1000), refundKeys: [refundKey().pub] } : {}), ...(blind ? { blindKeys: true } : {}) }).includeFees(true).run();
+    else res = await w.send(amount, inputProofs, { includeFees: true, ...(keysetId ? { keysetId } : {}) });
+    // If an online swap already happened, persist res.keep immediately even if subsequent assertions fail
+    if (!offline && res && Array.isArray(res.keep)) {
+      replaceProofs(url, unit, inputProofs, res.keep);
+      await flushSave();
+    }
+    // never record a send unless the token really carries the amount
+    if (!res.send.length || sum(res.send) < amount) throw new Error(offline ? 'no exact match for offline sending' : 'could not prepare the token');
+    if (offline) {
+      replaceProofs(url, unit, inputProofs, res.keep);
+      await flushSave();
+    }
+    // with the mint's signature proofs (NUT-12) the receiver can check the ecash is real, even offline
+    const token = getEncodedToken({ mint: url, proofs: res.send, unit, ...(memo ? { memo } : {}) }, { removeDleq: !S.settings.dleq });
+    return H({ kind: 'ecash-out', amount, unit, fee: Math.max(0, before - sum(res.keep) - amount), mint: url, status: 'pending', token, memo, lockTo, ...(htlc ? { htlc } : {}), ...(lockTo && blind ? { blind: true } : {}), ...(refundAt && !offline ? { refundAt: Math.ceil(refundAt / 1000) * 1000 } : {}) });
+  });
 }
 export async function receiveEcash(t, { code } = {}) {
   await addMint(t.mint);
@@ -522,23 +574,32 @@ export async function swapIncoming(t, dst = S.active) {
     }
     if (!q) throw new Error('could not fit swap fees');
     drop();
-    // the payment may still be going through: keep it as a Lightning payment in flight, which
-    // settles like any other (the ecash comes back if it fails, the invoice fills if it lands)
-    const inFlight = () => {
-      H({ kind: 'ln-out', method: 'bolt11', amount: q.amount.toNumber(), unit, mint: t.mint, status: 'pending', quote: q.quote, request: inv.request, memo: 'swap to ' + host(dst), inflight: serializeProofs(proofs), reserve: amt - q.amount.toNumber(), internal: true });
-      inv.internal = true; save();
-      return Object.assign(new Error('The swap payment is still going through. It settles by itself; check your history in a while.'), { inFlight: true });
-    };
+    // Prepare melt first so blank NUT-08 change outputs are persisted before sending proofs to the mint
+    const preview = await ws.prepareMelt('bolt11', q, proofs);
+    const changeOut = preview.outputData.map((o) => OutputData.serialize(o));
+    const hOut = H({ kind: 'ln-out', method: 'bolt11', amount: q.amount.toNumber(), unit, mint: t.mint, status: 'pending', quote: q.quote, request: inv.request, memo: 'swap to ' + host(dst), inflight: serializeProofs(proofs), changeOut, reserve: amt - q.amount.toNumber(), internal: true });
+    inv.internal = true;
+    await flushSave(true);
+    const inFlight = () => Object.assign(new Error('The swap payment is still going through. It settles by itself; check your history in a while.'), { inFlight: true });
     let res;
-    try { res = await ws.meltProofsBolt11(q, proofs); }
+    try { res = await ws.completeMelt(preview); }
     catch (e) {
-      let g = null; try { g = await ws.groupProofsByState(proofs); } catch {}
-      // the mint never took them: back in the wallet, and the invoice won't be paid
-      if (g && g.unspent.length === proofs.length) { addProofs(t.mint, proofs, unit); throw e; }
+      await settleMelt(hOut).catch(() => {});
+      if (hOut.status === 'failed') {
+        S.history = S.history.filter((x) => x !== hOut); save();
+        throw e;
+      }
+      if (hOut.status !== 'done') throw inFlight();
+      res = { quote: { state: 'PAID' }, change: [] };
+    }
+    if (res.quote.state === 'UNPAID') {
+      await settleMelt(hOut).catch(() => {});
+      if (hOut.status === 'failed') { S.history = S.history.filter((x) => x !== hOut); save(); throw new Error('swap payment failed'); }
       throw inFlight();
     }
     if (res.quote.state !== 'PAID') throw inFlight();
     if (res.change?.length) addProofs(t.mint, res.change, unit);
+    if (hOut.status !== 'done') { hOut.status = 'done'; delete hOut.inflight; delete hOut.changeOut; }
     for (let i = 0; i < 8 && inv.status === 'pending'; i++) { await checkInvoice(inv).catch(() => {}); if (inv.status === 'pending') await new Promise((r) => setTimeout(r, 1200)); }
     inv.fee = Math.max(0, t.amount - inv.amount);
     // the source mint was only added to keep the ecash safe: tidy it away again if nothing is left there
@@ -554,26 +615,37 @@ export async function swapIncoming(t, dst = S.active) {
 }
 
 /* ---------------- lightning out ---------------- */
+function safeLnurlUrl(raw) {
+  let u;
+  try { u = new URL(raw); } catch { throw new Error('invalid LNURL address'); }
+  if (u.username || u.password) throw new Error('invalid LNURL address');
+  const onion = u.hostname.toLowerCase().endsWith('.onion');
+  if (u.protocol !== 'https:' && !(onion && u.protocol === 'http:')) throw new Error('LNURL endpoint must use HTTPS');
+  if (!u.hostname) throw new Error('invalid LNURL address');
+  return u;
+}
 export const isInvoice = (s) => /^ln(bc|tb|bcrt|tbs)[0-9]/i.test(s);
 export const isAddress = (s) => /^[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(s);
 // bech32 LNURLs, and the LUD-17 forms (lnurlw://, lnurlp://, keyauth://) that are plain URLs
 export const isLnurl = (s) => /^lnurl1[02-9ac-hj-np-z]+$/i.test(s) || /^(lnurl[cwp]|keyauth):\/\/[^\s]+$/i.test(s);
 function decodeLnurl(s) {
   const m = s.match(/^(lnurl[cwp]|keyauth):\/\/(.+)$/i);
-  if (m) return (/\.onion(?:[:/]|$)/i.test(m[2].split('/')[0]) ? 'http://' : 'https://') + m[2];
-  const { words } = bech32.decode(s.toLowerCase(), 2000); return new TextDecoder().decode(bech32.fromWords(words));
+  const raw = m ? ((/\.onion(?:[:/]|$)/i.test(m[2].split('/')[0]) ? 'http://' : 'https://') + m[2]) : (() => { const { words } = bech32.decode(s.toLowerCase(), 2000); return new TextDecoder().decode(bech32.fromWords(words)); })();
+  return safeLnurlUrl(raw).href;
 }
 // what an LNURL or Lightning address points at: a pay endpoint (payRequest) or a withdraw voucher
 // (withdrawRequest, LUD-03). Some services put the whole withdraw request in the link itself.
 export async function lnurlResolve(target) {
-  const url = isLnurl(target) ? decodeLnurl(target) : (() => { const [u, d] = target.split('@'); return `https://${d}/.well-known/lnurlp/${u}`; })();
+  const url = isLnurl(target) ? decodeLnurl(target) : safeLnurlUrl((() => { const [u, d] = target.split('@'); return `https://${d}/.well-known/lnurlp/${encodeURIComponent(u)}`; })()).href;
   const q = new URL(url).searchParams;
   if (q.get('tag') === 'withdrawRequest' && q.get('callback') && q.get('k1')) {
-    return { tag: 'withdrawRequest', callback: q.get('callback'), k1: q.get('k1'), minWithdrawable: +q.get('minWithdrawable') || 1000, maxWithdrawable: +q.get('maxWithdrawable') || 0, defaultDescription: q.get('defaultDescription') || '' };
+    const cb = safeLnurlUrl(q.get('callback')).href;
+    return { tag: 'withdrawRequest', callback: cb, k1: q.get('k1'), minWithdrawable: +q.get('minWithdrawable') || 1000, maxWithdrawable: +q.get('maxWithdrawable') || 0, defaultDescription: q.get('defaultDescription') || '' };
   }
   let meta;
   try { meta = await (await fetch(url)).json(); } catch { throw new Error('could not reach ' + host(url)); }
   if (meta.status === 'ERROR') throw new Error(meta.reason || 'lnurl error');
+  if (meta.callback) meta.callback = safeLnurlUrl(meta.callback).href;
   return meta;
 }
 export async function lnurlMeta(target) {
@@ -584,15 +656,17 @@ export async function lnurlMeta(target) {
 // LNURL-withdraw: make an invoice at our mint and hand it to the service, which pays it.
 // Returns the invoice's history entry; it completes like any invoice once the payment lands.
 export async function lnurlWithdraw(meta, sats, url = S.active) {
-  const min = Math.ceil(meta.minWithdrawable / 1000), max = Math.floor(meta.maxWithdrawable / 1000);
-  if (sats < min || sats > max) throw new Error(min === max ? `amount must be ${min} sat` : `amount must be ${min}–${max} sat`);
+  const minW = Number(meta.minWithdrawable), maxW = Number(meta.maxWithdrawable);
+  if (!Number.isFinite(minW) || !Number.isFinite(maxW) || maxW <= 0) throw new Error('invalid withdrawal limits');
+  const min = Math.max(1, Math.ceil(minW / 1000)), max = Math.floor(maxW / 1000);
+  if (!Number.isSafeInteger(sats) || sats < min || sats > max) throw new Error(min === max ? `amount must be ${min} sat` : `amount must be ${min}–${max} sat`);
+  const cb = safeLnurlUrl(meta.callback);
   const h = await createInvoice(sats, url, 'sat', meta.defaultDescription || 'LNURL withdraw');
-  h.withdraw = new URL(meta.callback).host; save();
-  const cb = new URL(meta.callback);
-  cb.searchParams.set('k1', meta.k1);
+  h.withdraw = cb.host; save();
+  cb.searchParams.set('k1', String(meta.k1 || ''));
   cb.searchParams.set('pr', h.request);
   let r;
-  try { r = await (await fetch(cb)).json(); } catch { r = { status: 'ERROR', reason: 'could not reach ' + host(meta.callback) }; }
+  try { r = await (await fetch(cb)).json(); } catch { r = { status: 'ERROR', reason: 'could not reach ' + cb.host }; }
   if (r.status === 'ERROR') {
     // nothing will pay this invoice: don't leave it waiting in the history
     S.history = S.history.filter((x) => x !== h); save();
@@ -601,18 +675,22 @@ export async function lnurlWithdraw(meta, sats, url = S.active) {
   return h;
 }
 export async function lnurlInvoice(meta, sats, comment) {
+  const minS = Number(meta.minSendable), maxS = Number(meta.maxSendable);
+  if (!Number.isFinite(minS) || !Number.isFinite(maxS) || maxS <= 0) throw new Error('invalid payment limits');
+  if (!Number.isSafeInteger(sats) || sats <= 0) throw new Error('invalid amount');
   const msat = sats * 1000;
-  if (msat < meta.minSendable || msat > meta.maxSendable) throw new Error(`amount must be ${Math.ceil(meta.minSendable / 1000)}–${Math.floor(meta.maxSendable / 1000)} sat`);
-  const cb = new URL(meta.callback);
+  if (msat < minS || msat > maxS) throw new Error(`amount must be ${Math.ceil(minS / 1000)}–${Math.floor(maxS / 1000)} sat`);
+  const cb = safeLnurlUrl(meta.callback);
   cb.searchParams.set('amount', String(msat));
-  if (comment && meta.commentAllowed) cb.searchParams.set('comment', comment.slice(0, meta.commentAllowed));
+  const maxCmt = Math.max(0, Math.floor(Number(meta.commentAllowed) || 0));
+  if (comment && maxCmt) cb.searchParams.set('comment', String(comment).slice(0, maxCmt));
   let r;
   try { r = await (await fetch(cb)).json(); } catch { throw new Error('could not reach ' + cb.host); }
   if (r.status === 'ERROR' || !r.pr) throw new Error(r.reason || 'no invoice returned');
   // LUD-06: the invoice must be for exactly the amount asked for, so a service can't charge more
   let got = null;
   try { got = decodeBolt11(r.pr).sections.find((s) => s.name === 'amount')?.value ?? null; } catch {}
-  if (got == null || Number(got) !== msat) throw new Error(`${new URL(meta.callback).host} sent an invoice for a different amount than you entered. Nothing was paid.`);
+  if (got == null || Number(got) !== msat) throw new Error(`${cb.host} sent an invoice for a different amount than you entered. Nothing was paid.`);
   return r.pr;
 }
 export async function quoteInvoice(inv, url = S.active, unit = S.unit, mppMsat) {
@@ -629,7 +707,16 @@ export function parseBitcoin(s) {
   const okAddr = /^(bc1|tb1|bcrt1)[02-9ac-hj-np-z]{8,87}$/i.test(addr) || /^[13mn2][1-9A-HJ-NP-Za-km-z]{25,34}$/.test(addr);
   if (!okAddr && !(m && !addr)) return null;
   let sats = 0, lightning = null, lno = null, creq = null;
-  if (m && m[2]) { const p = new URLSearchParams(m[2]); if (p.get('amount')) sats = Math.round(parseFloat(p.get('amount')) * 1e8); lightning = p.get('lightning'); lno = p.get('lno'); creq = p.get('creq'); }
+  if (m && m[2]) {
+    const p = new URLSearchParams(m[2]);
+    const rawAmt = p.get('amount');
+    if (rawAmt != null && rawAmt !== '') {
+      if (!/^\d+(?:\.\d{1,8})?$/.test(rawAmt.trim())) return null;
+      sats = Math.round(Number(rawAmt.trim()) * 1e8);
+      if (!Number.isSafeInteger(sats) || sats < 0 || sats > 21e14) return null;
+    }
+    lightning = p.get('lightning'); lno = p.get('lno'); creq = p.get('creq');
+  }
   if (!okAddr && !lightning && !lno && !creq) return null;
   const address = !okAddr ? '' : /^(bc1|tb1|bcrt1)/i.test(addr) ? addr.toLowerCase() : addr;
   return { address, sats, ...(lightning ? { lightning } : {}), ...(lno ? { lno } : {}), ...(creq ? { creq } : {}) };
@@ -650,23 +737,32 @@ export async function quoteOnchain(address, amount, url = S.active, unit = S.uni
   return w.createMeltQuoteOnchain(address, amount);
 }
 export async function payInvoice(q, memo, url = S.active, unit = S.unit, method = 'bolt11', feeIndex) {
-  const w = await walletFor(url, unit);
   const amount = q.amount.toNumber();
   const reserve = method === 'onchain' ? (q.fee_options.find((f) => f.fee_index === feeIndex) || q.fee_options[0]).fee_reserve.toNumber() : q.fee_reserve.toNumber();
-  const before = bal(url, unit);
-  if (amount + reserve > before) throw new Error(`need ${fmt(amount + reserve, unit)} incl. fee reserve // have ${fmt(before, unit)} at ${host(url)}`);
-  const { keep, send } = await w.send(amount + reserve, getProofs(url, unit), { includeFees: true });
-  setProofs(url, keep, unit);
-  const h = H({ kind: method === 'onchain' ? 'chain-out' : 'ln-out', method, amount, unit, mint: url, status: 'pending', quote: q.quote, request: q.request, memo, inflight: serializeProofs(send), reserve: sum(send) - amount });
+  const { w, send, h, spentInputSum } = await withProofLock(url, unit, async () => {
+    const w = await walletFor(url, unit);
+    const inputProofs = getProofs(url, unit);
+    const before = sum(inputProofs);
+    if (amount + reserve > before) throw new Error(`need ${fmt(amount + reserve, unit)} incl. fee reserve // have ${fmt(before, unit)} at ${host(url)}`);
+    const { keep, send } = await w.send(amount + reserve, inputProofs, { includeFees: true });
+    replaceProofs(url, unit, inputProofs, keep);
+    const spentInputSum = before - sum(keep);
+    const h = H({ kind: method === 'onchain' ? 'chain-out' : 'ln-out', method, amount, unit, mint: url, status: 'pending', quote: q.quote, request: q.request, memo, inflight: serializeProofs(send), reserve: Math.max(0, spentInputSum - amount) });
+    await flushSave(true);
+    return { w, send, h, spentInputSum };
+  });
   try {
     // prepare first so the blank change outputs are stored before the mint sees the melt:
     // async and on-chain melts only hand out change once the quote is paid
     const preview = await w.prepareMelt(method, q, send);
-    h.changeOut = preview.outputData.map((o) => OutputData.serialize(o)); save();
+    h.changeOut = preview.outputData.map((o) => OutputData.serialize(o));
+    await flushSave(true);
     const res = await w.completeMelt(preview, undefined, method === 'onchain' ? { extraPayload: { fee_index: feeIndex ?? q.fee_options[0].fee_index } } : undefined);
     if (res.quote.state === 'PAID' || (method === 'onchain' && res.quote.outpoint)) {
+      const changeAmt = sum(res.change || []);
       addProofs(url, res.change || [], unit);
-      h.status = res.quote.state === 'PAID' ? 'done' : 'pending'; h.fee = Math.max(0, before - bal(url, unit) - amount);
+      h.status = res.quote.state === 'PAID' ? 'done' : 'pending';
+      h.fee = Math.max(0, spentInputSum - changeAmt - amount);
       h.preimage = res.quote.payment_preimage || ''; h.outpoint = res.quote.outpoint || '';
       if (h.status === 'done') { delete h.inflight; delete h.changeOut; }
     }
@@ -682,32 +778,48 @@ export async function settleMelt(h) {
   busy.add(h.id);
   try {
     const w = await walletFor(h.mint, h.unit);
-    const q = h.method === 'onchain' ? await w.checkMeltQuoteOnchain(h.quote) : h.method === 'bolt12' ? await w.checkMeltQuoteBolt12(h.quote) : await w.checkMeltQuoteBolt11(h.quote);
+    const q = h.method === 'onchain'
+      ? await w.checkMeltQuoteOnchain(h.quote)
+      : h.method === 'bolt12'
+        ? await w.checkMeltQuoteBolt12(h.quote)
+        : await w.checkMeltQuoteBolt11(h.request ? { quote: h.quote, request: h.request } : h.quote);
     if (q.outpoint) h.outpoint = q.outpoint;
     if (q.state === 'PAID') {
-      const sigs = (q.change || []).filter((x) => !Amount.from(x.amount).isZero());
-      if (sigs.length && h.changeOut) {
+      const allChange = q.change || [];
+      const nonZero = allChange.filter((x) => !Amount.from(x.amount).isZero());
+      if (nonZero.length && h.changeOut) {
         try {
-          await w.ensureOperableKeysets(sigs.map((x) => x.id));
-          const before = bal(h.mint, h.unit);
-          addProofs(h.mint, w.createMeltChangeProofs(h.changeOut.map((o) => OutputData.deserialize(o)), sigs), h.unit);
-          h.change = bal(h.mint, h.unit) - before;
-        } catch (e) { console.warn('melt change', e); }
+          await w.ensureOperableKeysets([...new Set(nonZero.map((x) => x.id))]);
+          // Pass UNFILTERED q.change so signature indices match outputData[i] 1:1 (cashu-ts skips zeros internally)
+          const changeProofs = w.createMeltChangeProofs(h.changeOut.map((o) => OutputData.deserialize(o)), allChange);
+          addProofs(h.mint, changeProofs, h.unit);
+          h.change = sum(changeProofs);
+        } catch (e) {
+          // Do NOT mark done or delete h.changeOut if reconstructing change failed; retry later to prevent fund loss
+          console.warn('melt change recovery failed, keeping pending for retry', e);
+          save();
+          return;
+        }
       }
       if (h.reserve != null) h.fee = Math.max(0, h.reserve - (h.change || 0));
       h.status = 'done'; h.preimage = q.payment_preimage || ''; delete h.inflight; delete h.changeOut;
     }
     else if (q.state === 'UNPAID' && h.inflight) {
-      const g = await w.groupProofsByState(deserializeProofs(h.inflight));
-      addProofs(h.mint, [...g.unspent], h.unit);
-      h.status = 'failed'; delete h.inflight;
+      const proofs = deserializeProofs(h.inflight);
+      const g = await w.groupProofsByState(proofs);
+      if (g.unspent.length === proofs.length) {
+        addProofs(h.mint, [...g.unspent], h.unit);
+        h.status = 'failed'; delete h.inflight; delete h.changeOut;
+      }
     }
     save();
   } finally { busy.delete(h.id); }
 }
 // pay one invoice from several mints at once (NUT-15 multi-path)
 export async function payMultinut(invoice, parts, unit = S.unit) {
-  const quotes = await Promise.all(parts.map(async ([url, amt]) => [url, await quoteInvoice(invoice, url, unit, amt * 1000)]));
+  if (unit !== 'sat' && unit !== 'msat') throw new Error(`multinut not supported for unit ${unit}`);
+  const mult = unit === 'sat' ? 1000 : 1;
+  const quotes = await Promise.all(parts.map(async ([url, amt]) => [url, await quoteInvoice(invoice, url, unit, amt * mult)]));
   const results = await Promise.allSettled(quotes.map(([url, q]) => payInvoice(q, 'multinut', url, unit)));
   const failed = results.filter((r) => r.status === 'rejected');
   if (failed.length) throw failed[0].reason;
@@ -737,6 +849,7 @@ export async function moveFunds(to, amount, unit = S.unit, from = S.active, maxF
 // key allowed after `until`. Before then no one can spend them, us included; afterwards returnDue
 // takes them back like any unclaimed locked send.
 export async function lockVault(amount, until) {
+  if (!(until > Date.now())) throw new Error('lock time must be in the future');
   const burn = newKey().pub; // the private key is never kept
   // blinded (P2BK): only this wallet ever spends it, and the mint can't link vaults by our refund key
   const h = await sendEcash(amount, { lockTo: burn, returnAfter: until - Date.now(), blind: true });
@@ -812,11 +925,15 @@ export async function sweepSpent(onlyActive = false) {
   for (const m of S.mints) {
     if (onlyActive && m.url !== S.active) continue;
     for (const unit of m.units || ['sat']) {
-      const p = getProofs(m.url, unit); if (!p.length) continue;
-      const w = await walletFor(m.url, unit);
-      const g = await w.groupProofsByState(p);
-      removed += sum(g.spent);
-      setProofs(m.url, [...g.unspent, ...g.pending], unit);
+      await withProofLock(m.url, unit, async () => {
+        const p = getProofs(m.url, unit); if (!p.length) return;
+        const w = await walletFor(m.url, unit);
+        const g = await w.groupProofsByState(p);
+        if (g.spent.length) {
+          removed += sum(g.spent);
+          replaceProofs(m.url, unit, g.spent, []);
+        }
+      });
     }
   }
   return removed;
@@ -841,19 +958,21 @@ export async function tidyPlan() {
   return rows.filter(Boolean);
 }
 export async function tidy(url, unit) {
-  const w = await walletFor(url, unit);
-  // notes already spent (elsewhere, or a payment that went through) would make the whole swap fail
-  const g = await w.groupProofsByState(getProofs(url, unit));
-  if (g.spent.length) { const sp = new Set(g.spent.map((p) => p.secret)); setProofs(url, getProofs(url, unit).filter((p) => !sp.has(p.secret)), unit); }
-  const old = g.unspent;
-  if (old.length < 2) return { before: old.length, after: old.length, fee: 0 };
-  const fresh = await w.receive(old);
-  // ecash that arrived while the swap ran stays; only the swapped notes are replaced
-  const gone = new Set(old.map((p) => p.secret));
-  setProofs(url, [...getProofs(url, unit).filter((p) => !gone.has(p.secret)), ...fresh], unit);
-  const fee = sum(old) - sum(fresh);
-  if (fee > 0) H({ kind: 'ecash-out', amount: fee, unit, mint: url, status: 'done', memo: 'mint fee for tidying up' });
-  return { before: old.length, after: fresh.length, fee };
+  return withProofLock(url, unit, async () => {
+    const w = await walletFor(url, unit);
+    // notes already spent (elsewhere, or a payment that went through) would make the whole swap fail
+    const g = await w.groupProofsByState(getProofs(url, unit));
+    if (g.spent.length) replaceProofs(url, unit, g.spent, []);
+    const old = g.unspent;
+    if (old.length < 2) return { before: old.length, after: old.length, fee: 0 };
+    const fresh = await w.receive(old);
+    // ecash that arrived while the swap ran stays; only the swapped notes are replaced
+    replaceProofs(url, unit, old, fresh);
+    await flushSave();
+    const fee = sum(old) - sum(fresh);
+    if (fee > 0) H({ kind: 'ecash-out', amount: fee, unit, mint: url, status: 'done', memo: 'mint fee for tidying up' });
+    return { before: old.length, after: fresh.length, fee };
+  });
 }
 // restore ecash from a seed (current one by default) into this wallet
 export async function restoreMint(url, mnemonic = S.mnemonic, log = () => {}) {
@@ -894,11 +1013,14 @@ export async function restoreMint(url, mnemonic = S.mnemonic, log = () => {}) {
 // move every balance onto fresh outputs (used after generating a new seed)
 export async function rekeyAll(log = () => {}) {
   for (const m of S.mints) for (const unit of m.units || ['sat']) {
-    const p = getProofs(m.url, unit); if (!p.length) continue;
-    log(`re-keying ${fmt(sum(p), unit)} at ${host(m.url)}`);
-    const w = await walletFor(m.url, unit);
-    const fresh = await w.receive(p);
-    setProofs(m.url, fresh, unit);
+    await withProofLock(m.url, unit, async () => {
+      const p = getProofs(m.url, unit); if (!p.length) return;
+      log(`re-keying ${fmt(sum(p), unit)} at ${host(m.url)}`);
+      const w = await walletFor(m.url, unit);
+      const fresh = await w.receive(p);
+      replaceProofs(m.url, unit, p, fresh);
+      await flushSave();
+    });
   }
 }
 export async function releasePending() {

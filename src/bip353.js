@@ -29,8 +29,11 @@ const txtOf = (rec) => {
   return parts.map((p) => (typeof p === 'string' ? p : new TextDecoder().decode(p))).join('');
 };
 export const parseName = (s) => {
-  const m = String(s).trim().replace(/^₿/, '').match(/^([^@\s]+)@([a-z0-9-]+(?:\.[a-z0-9-]+)+)$/i);
-  return m ? { user: m[1], domain: m[2].toLowerCase() } : null;
+  const m = String(s).trim().replace(/^₿/, '').match(/^([a-z0-9._+-]+)@([a-z0-9-]+(?:\.[a-z0-9-]+)+)$/i);
+  if (!m) return null;
+  const user = m[1].toLowerCase();
+  if (user.startsWith('.') || user.endsWith('.') || user.includes('..')) return null;
+  return { user, domain: m[2].toLowerCase() };
 };
 // returns the bitcoin: URI for the name, or throws with a reason
 export async function resolve(input, { lookUp = dnssecLookUp, resolve: res = resolver, date, trustAnchors } = {}) {
@@ -39,8 +42,9 @@ export async function resolve(input, { lookUp = dnssecLookUp, resolve: res = res
   let name = `${n.user}.user._bitcoin-payment.${n.domain}.`;
   const opts = { ...(date ? { dateOrPeriod: date } : {}), ...(trustAnchors ? { trustAnchors } : {}) };
   for (let hop = 0; hop < 6; hop++) {
-    const r = await lookUp(new Question(name, 'TXT'), res, opts);
-    if (r.status === SecurityStatus.SECURE) {
+    let r = null, txtErr = null;
+    try { r = await lookUp(new Question(name, 'TXT'), res, opts); } catch (e) { txtErr = e; }
+    if (r && r.status === SecurityStatus.SECURE) {
       const uris = r.result.records.map(txtOf).filter((t) => /^bitcoin:/i.test(t));
       if (uris.length > 1) throw new Error('this name has more than one payment record, so it can’t be used');
       if (!uris.length) throw new Error('no payment instructions for this name');
@@ -48,9 +52,11 @@ export async function resolve(input, { lookUp = dnssecLookUp, resolve: res = res
     }
     // names may point elsewhere with a CNAME, which has to be signed too
     let c = null; try { c = await lookUp(new Question(name, 'CNAME'), res, opts); } catch {}
-    if (c && c.status === SecurityStatus.SECURE && c.result.records.length === 1) { name = String(c.result.records[0].dataFields).replace(/\.?$/, '.'); continue; }
-    if (r.status === SecurityStatus.INSECURE) throw new Error('this domain isn’t protected by DNSSEC');
-    throw new Error(r.status === SecurityStatus.BOGUS ? 'the DNS signatures for this name don’t check out' : 'no payment instructions for this name');
+    if (c && c.status === SecurityStatus.SECURE && c.result.records.length === 1) { name = String(c.result.records[0].dataFields).toLowerCase().replace(/\.?$/, '.'); continue; }
+    if (r && r.status === SecurityStatus.INSECURE) throw new Error('this domain isn’t protected by DNSSEC');
+    if (r && r.status === SecurityStatus.BOGUS) throw new Error('the DNS signatures for this name don’t check out');
+    if (txtErr && /DNSSEC|signature|bogus/i.test(String(txtErr.message))) throw new Error('the DNS signatures for this name don’t check out');
+    throw new Error('no payment instructions for this name');
   }
   throw new Error('too many redirects for this name');
 }
