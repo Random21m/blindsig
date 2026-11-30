@@ -52,10 +52,16 @@
 
 ## Demo
 
+### 🎬 Full 1080p Narrated Walkthrough Video (2m 43s · 7 Chapters)
+
 <p align="center">
-  <a href="assets/blindsig-demo.mp4"><img src="assets/demo-thumb.jpg" width="300" alt="Play the blindsig demo video"></a><br>
-  <sub>About three minutes: a new wallet, receiving over Lightning with a private note, sending ecash, a gift card, paying a Lightning address and saving the contact, the PIN lock, what a payment was worth then and now, splitting a bill, the time vault, a tip jar card, hiding amounts, the live price chart, the themes and resetting settings. Tap to play.</sub>
+  <a href="https://www.youtube.com/watch?v=v3e3qLCzqFA">
+    <img src="docs/youtube-thumbnail.png" alt="Watch the blindsig Full 1080p Walkthrough on YouTube" width="85%">
+  </a>
 </p>
+
+> **[▶ Watch the full walkthrough on YouTube](https://www.youtube.com/watch?v=v3e3qLCzqFA)** — 7-chapter tour covering the calm terminal wallet & live BTC price chart, ecash / Lightning / BOLT12 / on-chain flows, multi-mint & Mint Auditor, PIN lock / biometrics / encrypted backups / Nostr & NWC, and all 4 terminal themes in 14 languages.
+> Direct offline copy: [`docs/blindsig-tour.mp4`](https://raw.githubusercontent.com/Random21m/blindsig/main/docs/blindsig-tour.mp4)
 
 ## Screenshots
 

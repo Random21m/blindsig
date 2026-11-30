@@ -144,6 +144,19 @@ async function synthesizeVoice(text, outMp3) {
   throw lastErr;
 }
 
+function collectStaticFiles(baseDir, prefix = "", out = new Map()) {
+  for (const entry of fs.readdirSync(baseDir, { withFileTypes: true })) {
+    const full = path.join(baseDir, entry.name);
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      collectStaticFiles(full, rel, out);
+    } else if (entry.isFile()) {
+      out.set(rel, full);
+    }
+  }
+  return out;
+}
+
 function startStaticServer() {
   const MIME = {
     ".html": "text/html; charset=utf-8",
@@ -156,12 +169,13 @@ function startStaticServer() {
     ".woff2": "font/woff2",
     ".webmanifest": "application/manifest+json",
   };
+  const files = collectStaticFiles(DOCS);
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
       const clean = (req.url || "/").split("?")[0];
       const rel = clean === "/" ? "index.html" : clean.replace(/^\/+/, "");
-      const fp = path.join(DOCS, rel);
-      if (fs.existsSync(fp) && fs.statSync(fp).isFile()) {
+      const fp = files.get(rel);
+      if (fp) {
         res.writeHead(200, { "Content-Type": MIME[path.extname(fp)] || "application/octet-stream" });
         fs.createReadStream(fp).pipe(res);
       } else {
