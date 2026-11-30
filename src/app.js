@@ -1997,6 +1997,7 @@ const SECTIONS = {
       <div class="addrcard"><small class="dim">Lightning address</small><b>${esc(TIP_ADDR)}</b>
         <div class="btnrow"><button class="btn" id="tcp">Copy</button><button class="btn" id="tqr">QR code</button></div><div id="tq"></div>
         ${S.npc?.address === TIP_ADDR ? '' : '<button class="btn primary wide" id="tip">Send a tip</button>'}</div>
+      <a class="btn wide" href="https://shop.bitbox.swiss/?ref=bnlrxbhz" target="_blank" rel="noopener noreferrer">BitBox02 hardware wallet (referral)</a>
       <h3>Links</h3>
       <a class="btn wide" href="https://cashu.space" target="_blank" rel="noopener">cashu.space</a>
       <a class="btn wide" href="https://github.com/Random21m/blindsig" target="_blank" rel="noopener">Source code</a>`, (b) => {
