@@ -68,8 +68,13 @@ function withBusy(btn, fn) {
 const later = (f) => setTimeout(f, 0);
 
 /* ================= QR ================= */
+const SVG_DOWN = '<svg class="ic" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>';
+const SVG_UP = '<svg class="ic" viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>';
+const SVG_BACK = '<svg class="ic ic-sm" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>';
+const SVG_CLOSE = '<svg class="ic ic-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+const SVG_CHEV_R = '<svg class="ic ic-sm" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>';
 async function qrSvg(text) {
-  try { return await QRCode.toString(text, { type: 'svg', margin: 0, errorCorrectionLevel: 'L', color: { dark: '#111111', light: '#f4efe6' } }); }
+  try { return await QRCode.toString(text, { type: 'svg', margin: 0, errorCorrectionLevel: 'L', color: { dark: '#111318', light: '#f6f4ef' } }); }
   catch { return '<p class="qrerr">Too large for one QR. Use the animated code or copy.</p>'; }
 }
 function qrInvoice(box, inv) { qrSvg('lightning:' + inv.toUpperCase()).then((s) => { if (box.isConnected) box.innerHTML = s; }); }
@@ -341,14 +346,14 @@ function render() {
     if (h.live) {
       const title = h.method === 'onchain' ? 'Deposit address' : 'Lightning offer';
       return `<li><button class="row s-live" data-id="${esc(h.id)}">
-      <span class="ri in" aria-hidden="true">↓</span>
+      <span class="ri in" aria-hidden="true">${SVG_DOWN}</span>
       <span class="rt"><b>${title}</b><small><span>${stamp(h.ts)}</span>${h.note ? ' · <span dir="auto">✎ ' + esc(h.note) + '</span>' : h.memo ? ' · <span dir="auto">' + esc(h.memo) + '</span>' : ''}</small></span>
       <span class="ra"><span class="amtv in">${st.hideAmounts ? HIDDEN : '+' + esc(fmt(h.received || 0, h.unit || 'sat'))}</span><em class="pill p-live">Reusable</em></span></button></li>`;
     }
     const stx = h.vault ? (h.status === 'pending' ? `🔒 ${vaultDay(h.refundAt)}` : h.status === 'returned' ? I18N.t('Unlocked') : STATUS[h.status] ?? '') : open ? 'Unclaimed' : claim ? 'Tap to claim' : STATUS[h.status] ?? '';
     const sub = h.note ? '✎ ' + h.note : h.kind === 'chain-out' && h.memo === h.request ? '' : h.memo;
     return `<li><button class="row s-${esc(h.status)}" data-id="${esc(h.id)}">
-      <span class="ri ${out ? 'out' : 'in'}" aria-hidden="true">${out ? '↑' : '↓'}</span>
+      <span class="ri ${out ? 'out' : 'in'}" aria-hidden="true">${out ? SVG_UP : SVG_DOWN}</span>
       <span class="rt"><b>${verb} · ${via}</b><small><span>${stamp(h.ts)}</span>${sub ? ' · <span dir="auto">' + esc(sub) + '</span>' : ''}</small></span>
       <span class="ra"><span class="amtv ${out ? 'out' : 'in'}">${st.hideAmounts ? HIDDEN : (out ? '−' : '+') + esc(fmt(h.amount, h.unit || 'sat'))}</span>${stx ? `<em class="pill p-${h.vault && h.status === 'pending' ? 'vault' : open || claim ? 'open' : esc(h.status)}">${esc(stx)}</em>` : ''}</span></button></li>`;
   }).join('');
@@ -384,7 +389,7 @@ function sheet(title, html, mount, opts = {}) {
   if (flushNote) { const f = flushNote; flushNote = null; f(); }
   if (onClose) { const f = onClose; onClose = null; f(); }
   const body = $('#sheetBody');
-  body.innerHTML = `<div class="bar">${opts.back ? '<button class="back" aria-label="Back">‹</button>' : ''}<h2 id="sheetTitle" tabindex="-1">${esc(title)}</h2>${locked ? '' : '<button class="x" aria-label="Close">✕</button>'}</div><div class="sb">${html}</div>`;
+  body.innerHTML = `<div class="bar">${opts.back ? `<button class="back" aria-label="Back">${SVG_BACK}</button>` : ''}<h2 id="sheetTitle" tabindex="-1">${esc(title)}</h2>${locked ? '' : `<button class="x" aria-label="Close">${SVG_CLOSE}</button>`}</div><div class="sb">${html}</div>`;
   const x = $('.x', body); if (x) x.onclick = () => closeSheet();
   const bk = $('.back', body); if (bk) bk.onclick = opts.back;
   if (!open) {
@@ -1747,8 +1752,27 @@ function settingValue(k, v) {
   if (k === 'nfcEncoding') return `<span>${esc({ text: 'Text', url: 'URL', binary: 'Binary' }[v] || v)}</span>`;
   return `<code>${esc(v)}</code>`;
 }
+const MENU_ICONS = {
+  backup: '<svg class="ic" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>',
+  lnaddr: '<svg class="ic" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+  nostr: '<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49M7.76 16.24a6 6 0 0 1 0-8.49M19.07 4.93a10 10 0 0 1 0 14.14M4.93 19.07a10 10 0 0 1 0-14.14"/></svg>',
+  pr: '<svg class="ic" viewBox="0 0 24 24"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>',
+  nwc: '<svg class="ic" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>',
+  vault: '<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>',
+  security: '<svg class="ic" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
+  contacts: '<svg class="ic" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="3.5"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a3.5 3.5 0 0 1 0 6.75"/></svg>',
+  p2pk: '<svg class="ic" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M14.5 8.5l2 2"/></svg>',
+  privacy: '<svg class="ic" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>',
+  appearance: '<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18V3z" fill="currentColor" opacity=".25"/></svg>',
+  hardware: '<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M8 12a4 4 0 0 1 0-0.01M12 9.5a3.5 3.5 0 0 1 0 5M15.5 8a5.5 5.5 0 0 1 0 8"/></svg>',
+  experimental: '<svg class="ic" viewBox="0 0 24 24"><path d="M9 3h6M10 3v5.5L5.5 17A2.5 2.5 0 0 0 7.7 20.5h8.6A2.5 2.5 0 0 0 18.5 17L14 8.5V3"/></svg>',
+  advanced: '<svg class="ic" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>',
+  language: '<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>',
+  reset: '<svg class="ic" viewBox="0 0 24 24"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>',
+  about: '<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>',
+};
 function settingsSheet() {
-  sheet('Settings', `<ul class="menu">${MENU.map(([k, t, d]) => `<li><button data-k="${k}"><span class="mt"><b>${t}</b><small>${d}</small></span><span aria-hidden="true">›</span></button></li>`).join('')}</ul>`, (b) => {
+  sheet('Settings', `<ul class="menu">${MENU.map(([k, t, d]) => `<li><button data-k="${k}"><span class="mico" aria-hidden="true">${MENU_ICONS[k] || ''}</span><span class="mt"><b>${t}</b><small>${d}</small></span><span class="mchev" aria-hidden="true">${SVG_CHEV_R}</span></button></li>`).join('')}</ul>`, (b) => {
     $$('.menu button', b).forEach((x) => (x.onclick = () => SECTIONS[x.dataset.k]()));
   });
 }
@@ -2201,7 +2225,7 @@ function backupRestoreSheet(onboarding) {
 // Kept with the wallet on this device (encrypted with the PIN lock, included in backup files).
 function contactsSheet(backTo) {
   const list = [...(S.contacts || [])].sort((a, b) => a.name.localeCompare(b.name));
-  sheet('Contacts', `${list.length ? `<ul class="menu">${list.map((c) => `<li><button data-id="${esc(c.id)}"><span class="mt"><b dir="auto">${esc(c.name)}</b><small dir="ltr">${esc(c.to.length > 42 ? c.to.slice(0, 26) + '…' + c.to.slice(-10) : c.to)}</small></span><span aria-hidden="true">›</span></button></li>`).join('')}</ul>` : '<p class="dim">No contacts yet. Save someone here, or tap “Save as contact” after paying a Lightning address.</p>'}
+  sheet('Contacts', `${list.length ? `<ul class="menu">${list.map((c) => `<li><button data-id="${esc(c.id)}"><span class="mt"><b dir="auto">${esc(c.name)}</b><small dir="ltr">${esc(c.to.length > 42 ? c.to.slice(0, 26) + '…' + c.to.slice(-10) : c.to)}</small></span><span class="mchev" aria-hidden="true">${SVG_CHEV_R}</span></button></li>`).join('')}</ul>` : '<p class="dim">No contacts yet. Save someone here, or tap “Save as contact” after paying a Lightning address.</p>'}
     <button class="btn primary wide" id="ctAdd">Add contact</button>`, (b) => {
     $$('.menu button', b).forEach((x) => (x.onclick = () => { const c = S.contacts.find((y) => y.id === x.dataset.id); if (c) contactEdit(c, () => contactsSheet(backTo)); }));
     $('#ctAdd', b).onclick = () => contactEdit({}, () => contactsSheet(backTo));

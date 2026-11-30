@@ -91,7 +91,7 @@ function show(onDone, opts = {}) {
   if (app) app.inert = true;
   if (sh) sh.inert = true;
   const box = document.createElement('div'); box.className = 'plbox';
-  overlay.innerHTML = '<div class="brand"><b>$</b> blindsig<span class="cur">_</span></div>';
+  overlay.innerHTML = '<div class="brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><path d="M7.5 10.5L13.5 16L7.5 21.5" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/><circle cx="20.5" cy="12.5" r="4.2" stroke="currentColor" stroke-width="1.6" stroke-dasharray="2.1 2.1" opacity=".75"/><circle cx="20.5" cy="12.5" r="2" fill="currentColor"/><line x1="16.5" y1="21.5" x2="24.5" y2="21.5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></span><span><b>$</b> blindsig<span class="cur">_</span></span></div>';
   overlay.appendChild(box);
   const forgot = (bioOn() ? `<button type="button" class="btn wide pbio" id="plB">${bioLabel() === 'Face ID or Touch ID' ? 'Use Face ID or Touch ID' : 'Use fingerprint or face unlock'}</button>` : '')
     + (opts.cancel ? '<button type="button" class="lnk pforgot" id="plX">Cancel</button>' : '<button type="button" class="lnk pforgot" id="plF">Forgot PIN?</button>');
