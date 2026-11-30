@@ -213,11 +213,52 @@ async function closeSheet(page) {
   await page.evaluate(() => {
     const sheet = document.getElementById("sheet");
     if (sheet && !sheet.hidden) {
-      const b = sheet.querySelector(".backdrop, [aria-label='Close'], .xbtn");
+      const b = sheet.querySelector(".x, .backdrop, [aria-label='Close']");
       if (b) b.click();
     }
   });
   await sleep(350);
+}
+
+function buildDemoState() {
+  const now = Date.now();
+  const DEMO_MINT = "https://mint.cypherpunk.example";
+  return {
+    v: 2,
+    mnemonic: "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    onboarded: true,
+    backupAt: now,
+    bkWarnOff: true,
+    active: DEMO_MINT,
+    unit: "sat",
+    mints: [
+      { url: DEMO_MINT, units: ["sat"], info: { name: "Cypherpunk Mint", description: "Private Chaumian ecash mint for demo walkthrough.", nuts: { 4: {}, 5: {}, 7: {}, 10: {}, 11: {}, 12: {}, 15: {} } } },
+      { url: "https://testnut.cashu.space", units: ["sat"], info: { name: "Testnut Mint", description: "Public Cashu test mint (fake sats)." } },
+    ],
+    proofs: {
+      [`${DEMO_MINT}|sat`]: [
+        { id: "00demo01", amount: 16384, secret: "demo-secret-1", C: "02" + "11".repeat(32) },
+        { id: "00demo01", amount: 2048, secret: "demo-secret-2", C: "02" + "22".repeat(32) },
+        { id: "00demo01", amount: 1024, secret: "demo-secret-3", C: "02" + "33".repeat(32) },
+        { id: "00demo01", amount: 512, secret: "demo-secret-4", C: "02" + "44".repeat(32) },
+        { id: "00demo01", amount: 256, secret: "demo-secret-5", C: "02" + "55".repeat(32) },
+        { id: "00demo01", amount: 64, secret: "demo-secret-6", C: "02" + "66".repeat(32) },
+        { id: "00demo01", amount: 32, secret: "demo-secret-7", C: "02" + "77".repeat(32) },
+        { id: "00demo01", amount: 2, secret: "demo-secret-8", C: "02" + "88".repeat(32) },
+        { id: "00demo01", amount: 1, secret: "demo-secret-9", C: "02" + "99".repeat(32) },
+      ],
+    },
+    history: [
+      { id: "h1", kind: "chain-out", status: "done", amount: 5000, unit: "sat", mint: DEMO_MINT, ts: now - 120000, memo: "Coldcard vault top-up" },
+      { id: "h2", kind: "ecash-out", status: "pending", amount: 2100, unit: "sat", mint: DEMO_MINT, ts: now - 360000, memo: "Coffee", fee: 2, token: "cashuBpGFteBxodHRwczovL21pbnQuY3lwaGVycHVuay5leGFtcGxl" + "A".repeat(120) },
+      { id: "h3", kind: "ln-in", status: "done", live: true, method: "bolt12", amount: 4629, received: 4629, unit: "sat", mint: DEMO_MINT, ts: now - 1800000, memo: "Tips" },
+      { id: "h4", kind: "ln-in", status: "done", amount: 25000, unit: "sat", mint: DEMO_MINT, ts: now - 5400000, note: "Rent from Sam", request: "lnbc250u1p0demoinvoice" + "q".repeat(160) },
+    ],
+    price: { USD: 97000 },
+    priceAt: now,
+    settings: { theme: "green", fiat: true, fiatCur: "USD", keypad: true, checkStartup: false, checkIncoming: false, checkAll: false, checkSent: false, websockets: false },
+    contacts: [{ id: "c1", name: "Satoshi", to: "satoshi@example.com" }],
+  };
 }
 
 async function recordClips(baseUrl, durationsNeeded) {
@@ -226,17 +267,7 @@ async function recordClips(baseUrl, durationsNeeded) {
     headless: true,
   });
 
-  // First onboard once and save storageState (including IndexedDB if supported)
-  const initCtx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
-  const initPage = await initCtx.newPage();
-  await initPage.goto(baseUrl, { waitUntil: "domcontentloaded" });
-  await sleep(1600);
-  await dismissOnboardingIfOpen(initPage);
-  await sleep(600);
-  let storageState;
-  try { storageState = await initCtx.storageState({ indexedDB: true }); } catch (_) { storageState = await initCtx.storageState(); }
-  await initCtx.close();
-
+  const demoState = buildDemoState();
   const clipPaths = {};
   const heroShotPath = path.join(TMP, "hero-frame.png");
 
@@ -247,16 +278,27 @@ async function recordClips(baseUrl, durationsNeeded) {
 
     const ctx = await browser.newContext({
       viewport: { width: 1280, height: 720 },
-      storageState,
       recordVideo: { dir: TMP, size: { width: 1280, height: 720 } },
     });
     const page = await ctx.newPage();
+    await page.addInitScript((st) => {
+      localStorage.setItem("blindsig.v1", JSON.stringify(st));
+    }, demoState);
     const t0 = Date.now();
     await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
-    await sleep(1600);
+    await sleep(1200);
     await dismissOnboardingIfOpen(page);
+    await page.evaluate(() => {
+      const p = document.getElementById("btcPrice");
+      const v = document.getElementById("btcVal");
+      if (p && v && !v.textContent) { v.textContent = "$97,000"; p.hidden = false; }
+      const bw = document.getElementById("bkWarn");
+      if (bw) bw.hidden = true;
+      const mn = document.getElementById("mintName");
+      if (mn && /mint\.cypherpunk/i.test(mn.textContent || "")) mn.textContent = "Cypherpunk Mint";
+    });
     await setupFn(page);
-    await sleep(500);
+    await sleep(450);
     const trimStart = Math.max(0, (Date.now() - t0) / 1000);
 
     if (key === "home") {
@@ -334,10 +376,10 @@ async function recordClips(baseUrl, durationsNeeded) {
       await page.click("#setBtn");
       await sleep(700);
     }, async (page, recSec) => {
-      await sleep(Math.round(recSec * 450));
+      await sleep(Math.round(recSec * 420));
       await page.evaluate(() => {
-        const sb = document.querySelector(".sheet");
-        if (sb) sb.scrollBy({ top: 380, behavior: "smooth" });
+        const sb = document.getElementById("sheetBody");
+        if (sb) sb.scrollBy({ top: 440, behavior: "smooth" });
       });
     });
 
@@ -367,15 +409,15 @@ function buildThumbnail(heroShotPath) {
   console.log("  Rendering 1280x720 YouTube thumbnail...");
   const vf = [
     "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720",
-    "drawbox=x=0:y=0:w=1280:h=720:color=0x11100e@0.78:t=fill",
-    "drawbox=x=42:y=42:w=1196:h=636:color=0x72d99b@0.95:t=5",
-    `drawtext=fontfile=${FONT}:text='$ blindsig_':fontcolor=0x72d99b:fontsize=104:x=(w-text_w)/2:y=108`,
-    `drawtext=fontfile=${FONT}:text='CYPHERPUNK CASHU ECASH WALLET':fontcolor=0xf2b763:fontsize=40:x=(w-text_w)/2:y=248`,
-    `drawtext=fontfile=${FONT}:text='BLIND SIGNATURES  ·  LIGHTNING & BOLT12  ·  PIN & FACE ID':fontcolor=0xece6da:fontsize=24:x=(w-text_w)/2:y=340`,
-    "drawbox=x=250:y=420:w=780:h=76:color=0x111a14@0.94:t=fill",
-    "drawbox=x=250:y=420:w=780:h=76:color=0x72d99b@0.95:t=3",
-    `drawtext=fontfile=${FONT}:text='4 THEMES  ·  14 LANGUAGES  ·  ZERO ACCOUNTS':fontcolor=0x72d99b:fontsize=24:x=(w-text_w)/2:y=445`,
-    `drawtext=fontfile=${FONT}:text='FULL 7-CHAPTER WALKTHROUGH':fontcolor=0xaaa194:fontsize=24:x=(w-text_w)/2:y=558`,
+    "drawbox=x=0:y=0:w=1280:h=720:color=0x111318@0.76:t=fill",
+    "drawbox=x=42:y=42:w=1196:h=636:color=0x6ee29b@0.92:t=4",
+    `drawtext=fontfile=${FONT}:text='$ blindsig_':fontcolor=0x6ee29b:fontsize=104:x=(w-text_w)/2:y=108`,
+    `drawtext=fontfile=${FONT}:text='CYPHERPUNK CASHU ECASH WALLET':fontcolor=0xf3bc65:fontsize=40:x=(w-text_w)/2:y=248`,
+    `drawtext=fontfile=${FONT}:text='BLIND SIGNATURES  ·  LIGHTNING & BOLT12  ·  PIN & FACE ID':fontcolor=0xeef2f7:fontsize=24:x=(w-text_w)/2:y=340`,
+    "drawbox=x=250:y=420:w=780:h=76:color=0x161920@0.94:t=fill",
+    "drawbox=x=250:y=420:w=780:h=76:color=0x6ee29b@0.92:t=3",
+    `drawtext=fontfile=${FONT}:text='4 THEMES  ·  14 LANGUAGES  ·  ZERO ACCOUNTS':fontcolor=0x6ee29b:fontsize=24:x=(w-text_w)/2:y=445`,
+    `drawtext=fontfile=${FONT}:text='FULL 7-CHAPTER WALKTHROUGH':fontcolor=0x939fb3:fontsize=24:x=(w-text_w)/2:y=558`,
   ].join(",");
 
   execFileSync("ffmpeg", [
@@ -433,22 +475,22 @@ async function main() {
     if (ch.titleCard) {
       const tc = ch.titleCard;
       vf = [
-        "drawbox=x=0:y=0:w=1920:h=1080:color=0x11100e@0.82:t=fill",
-        "drawbox=x=120:y=170:w=1680:h=740:color=0x72d99b@0.80:t=3",
-        "drawbox=x=126:y=176:w=1668:h=728:color=0x161512@0.92:t=fill",
-        `drawtext=fontfile=${FONT}:text='${escText(tc.headline)}':fontcolor=0x72d99b:fontsize=112:x=(w-text_w)/2:y=290`,
-        `drawtext=fontfile=${FONT}:text='${escText(tc.sub1)}':fontcolor=0xf2b763:fontsize=30:x=(w-text_w)/2:y=465`,
-        `drawtext=fontfile=${FONT}:text='${escText(tc.sub2)}':fontcolor=0xece6da:fontsize=23:x=(w-text_w)/2:y=560`,
-        `drawtext=fontfile=${FONT}:text='${escText(tc.sub3)}':fontcolor=0xaaa194:fontsize=22:x=(w-text_w)/2:y=660`,
-        `drawtext=fontfile=${FONT}:text='${escText(tc.url)}':fontcolor=0x72d99b:fontsize=28:x=(w-text_w)/2:y=770`,
+        "drawbox=x=0:y=0:w=1920:h=1080:color=0x111318@0.82:t=fill",
+        "drawbox=x=120:y=170:w=1680:h=740:color=0x6ee29b@0.80:t=3",
+        "drawbox=x=126:y=176:w=1668:h=728:color=0x161920@0.93:t=fill",
+        `drawtext=fontfile=${FONT}:text='${escText(tc.headline)}':fontcolor=0x6ee29b:fontsize=112:x=(w-text_w)/2:y=290`,
+        `drawtext=fontfile=${FONT}:text='${escText(tc.sub1)}':fontcolor=0xf3bc65:fontsize=30:x=(w-text_w)/2:y=465`,
+        `drawtext=fontfile=${FONT}:text='${escText(tc.sub2)}':fontcolor=0xeef2f7:fontsize=23:x=(w-text_w)/2:y=560`,
+        `drawtext=fontfile=${FONT}:text='${escText(tc.sub3)}':fontcolor=0x939fb3:fontsize=22:x=(w-text_w)/2:y=660`,
+        `drawtext=fontfile=${FONT}:text='${escText(tc.url)}':fontcolor=0x6ee29b:fontsize=28:x=(w-text_w)/2:y=770`,
         `fade=t=in:st=0:d=0.4,fade=t=out:st=${(totalDur - 0.4).toFixed(2)}:d=0.4,format=yuv420p`,
       ].join(",");
     } else {
       vf = [
-        "drawbox=x=0:y=960:w=1920:h=120:color=0x11100e@0.93:t=fill",
-        "drawbox=x=0:y=960:w=1920:h=3:color=0x72d99b@0.95:t=fill",
-        `drawtext=fontfile=${FONT}:text='${escText(ch.badge)}':fontcolor=0xf2b763:fontsize=23:x=48:y=976`,
-        `drawtext=fontfile=${FONT}:text='${escText(ch.title)}':fontcolor=0xece6da:fontsize=31:x=48:y=1016`,
+        "drawbox=x=0:y=960:w=1920:h=120:color=0x111318@0.93:t=fill",
+        "drawbox=x=0:y=960:w=1920:h=3:color=0x6ee29b@0.92:t=fill",
+        `drawtext=fontfile=${FONT}:text='${escText(ch.badge)}':fontcolor=0xf3bc65:fontsize=23:x=48:y=976`,
+        `drawtext=fontfile=${FONT}:text='${escText(ch.title)}':fontcolor=0xeef2f7:fontsize=31:x=48:y=1016`,
         `fade=t=in:st=0:d=0.35,fade=t=out:st=${(totalDur - 0.35).toFixed(2)}:d=0.35,format=yuv420p`,
       ].join(",");
     }
