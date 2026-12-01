@@ -40,3 +40,14 @@ test('NIP-60: an offline send is NOT re-imported from our own stale token event 
   assert.equal(S.history.find((x) => x.memo === 'from your Nostr wallet'), undefined);
   C._wallets.delete(`${MINT}|sat|main`);
 });
+
+test('NIP-60: one empty relay is not enough to publish a fresh wallet event while another relay has not answered', async () => {
+  const orig = Nn.pool.ensureRelay, origPub = Nn.pool.publish;
+  let published = 0;
+  S.nostr.relays = ['wss://slow.example.com', 'wss://empty.example.com'];
+  Nn.pool.publish = () => { published++; return [Promise.resolve('ok')]; };
+  Nn.pool.ensureRelay = async (url) => ({ subscribe: ([f], p) => { if (url !== 'wss://slow.example.com') setTimeout(() => p.oneose(), 1); return { close() {} }; } });
+  store.length = 0; S.nip60.enabled = true;
+  try { await assert.rejects(W60.sync(), /not every relay answered/); } finally { Nn.pool.ensureRelay = orig; Nn.pool.publish = origPub; }
+  assert.equal(published, 0, 'nothing was published over the other app\'s wallet');
+});

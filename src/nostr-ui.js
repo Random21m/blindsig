@@ -142,7 +142,9 @@ export function nostrUI(x) {
         box.innerHTML = `<form class="addm" id="sf"><input id="sv" class="field" ${v === 'nsec' ? 'type="password" ' : ''}placeholder="${v === 'nsec' ? 'nsec1…' : 'bunker://…'}" autocapitalize="off" autocomplete="off" spellcheck="false"><button class="btn primary">Use</button></form>`;
         $('#sf', b).onsubmit = async (e) => {
           e.preventDefault();
-          try { await N.setSigner(v, $('#sv', b).value); await N.signer(); toast('Signer updated'); nostr(); } catch (er) { toast(niceErr(er), 'err'); }
+          // a bunker can take up to a minute to answer: stop a second tap from starting another attempt
+          const go = $('#sf button', b); if (go) go.disabled = true;
+          try { await N.setSigner(v, $('#sv', b).value); await N.signer(); toast('Signer updated'); nostr(); } catch (er) { toast(niceErr(er), 'err'); if (go) go.disabled = false; }
         };
       }));
       $$('.keys button', b).forEach((x2) => (x2.onclick = () => { S.nostr.relays = N.relays().filter((r) => r !== x2.dataset.r); save(); N.startAll(); nostr(); }));

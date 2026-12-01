@@ -42,7 +42,15 @@ export const isRelayUrl = (r) => {
 // followed when they are ordinary public wss:// hosts, and at most 3: they must not make the wallet
 // probe localhost or the LAN, or open a swarm of connections.
 export const remoteRelays = (list) => {
-  const ok = (r) => { try { const u = new URL(String(r)); return u.protocol === 'wss:' && !!u.hostname && !u.username && !u.password && !LOCAL_HOST.test(u.hostname) && !/^(\d+\.){3}\d+$|^\[/.test(u.hostname) && u.hostname.includes('.'); } catch { return false; } };
+  const ok = (r) => {
+    try {
+      const u = new URL(String(r));
+      const h = u.hostname.toLowerCase().replace(/\.$/, ''); // "localhost." is localhost too
+      return u.protocol === 'wss:' && !!h && !u.username && !u.password && (u.port === '' || u.port === '443')
+        && !LOCAL_HOST.test(h) && h !== 'localhost' && !/\.(local|localhost|lan|internal|home\.arpa|localdomain|onion)$/.test(h)
+        && !/^(\d+\.){3}\d+$|^\[/.test(h) && h.includes('.');
+    } catch { return false; }
+  };
   return [...new Set((Array.isArray(list) ? list : []).filter(ok))].slice(0, 3);
 };
 export const relays = () => { const rs = (N.relays || []).filter(isRelayUrl); return rs.length ? rs : DEFAULT_RELAYS; };
@@ -52,43 +60,56 @@ export const seedSk = () => C.seedNostrSk();
 export const seedPk = () => { const sk = seedSk(); return sk ? getPublicKey(sk) : ''; };
 export const nprofile = () => nip19.nprofileEncode({ pubkey: seedPk(), relays: relays().slice(0, 3) });
 
-let signerCache = null, signerPromise = null, activeBunker = null;
+let signerCache = null, signerPromise = null, activeClose = null, signerEpoch = 0;
 function resetSignerCache() {
+  signerEpoch++; // a signer still being built for the old choice must not be installed when it finishes
   signerCache = null;
   signerPromise = null;
-  if (activeBunker) { try { activeBunker.close?.(); } catch {} activeBunker = null; }
+  if (activeClose) { try { activeClose(); } catch {} activeClose = null; }
+}
+// Build the signer for a given choice ({ signer, nsec, bunker }) without touching the cache. A bunker gets
+// its own pool, and everything is closed again if connecting fails (no leaked sockets).
+async function buildSigner(cfg) {
+  if (cfg.signer === 'nsec' && cfg.nsec) {
+    const sk = hexToBytes(cfg.nsec);
+    return withSelfCrypt({ type: 'nsec', sk, pubkey: getPublicKey(sk), sign: async (t) => finalizeEvent(t, sk) });
+  }
+  if (cfg.signer === 'nip07' && window.nostr) {
+    const pk = await window.nostr.getPublicKey();
+    const n44 = () => { if (!window.nostr.nip44) throw new Error('your signing extension can’t encrypt (NIP-44)'); return window.nostr.nip44; };
+    return { type: 'nip07', pubkey: pk, sign: (t) => window.nostr.signEvent(t), enc: (txt) => n44().encrypt(pk, txt), dec: (ct) => n44().decrypt(pk, ct) };
+  }
+  if (cfg.signer === 'nip46' && cfg.bunker) {
+    const bp = await parseBunkerInput(cfg.bunker.uri);
+    if (!bp) throw new Error('invalid bunker URI');
+    const bpool = new SimplePool();
+    const bs = BunkerSigner.fromBunker(hexToBytes(cfg.bunker.clientSk), bp, { pool: bpool });
+    const close = () => { try { bs.close?.(); } catch {} try { bpool.destroy?.(); } catch {} };
+    try {
+      await bs.connect().catch(() => {});
+      const pk = await bs.getPublicKey();
+      return { type: 'nip46', pubkey: pk, _close: close, sign: (t) => bs.signEvent(t), enc: (txt) => bs.nip44Encrypt(pk, txt), dec: (ct) => bs.nip44Decrypt(pk, ct) };
+    } catch (e) { close(); throw e; }
+  }
+  // never fall back to the seed key when another identity was chosen but isn't ready (e.g. the
+  // NIP-07 extension hasn't injected window.nostr yet): events would go out under the wrong key
+  if (cfg.signer !== 'seed') throw new Error(cfg.signer === 'nip07' ? 'your signing extension isn’t ready yet' : 'your chosen signer isn’t available');
+  const sk = seedSk(); if (!sk) throw new Error('wallet has no seed yet');
+  return withSelfCrypt({ type: 'seed', sk, pubkey: getPublicKey(sk), sign: async (t) => finalizeEvent(t, sk) });
 }
 export function signer() {
   if (signerCache) return Promise.resolve(signerCache);
   if (signerPromise) return signerPromise;
-  signerPromise = (async () => {
-    let sg;
-    if (N.signer === 'nsec' && N.nsec) {
-      const sk = hexToBytes(N.nsec);
-      sg = withSelfCrypt({ type: 'nsec', sk, pubkey: getPublicKey(sk), sign: async (t) => finalizeEvent(t, sk) });
-    } else if (N.signer === 'nip07' && window.nostr) {
-      const pk = await window.nostr.getPublicKey();
-      const n44 = () => { if (!window.nostr.nip44) throw new Error('your signing extension can’t encrypt (NIP-44)'); return window.nostr.nip44; };
-      sg = { type: 'nip07', pubkey: pk, sign: (t) => window.nostr.signEvent(t), enc: (txt) => n44().encrypt(pk, txt), dec: (ct) => n44().decrypt(pk, ct) };
-    } else if (N.signer === 'nip46' && N.bunker) {
-      const bp = await parseBunkerInput(N.bunker.uri);
-      if (!bp) throw new Error('invalid bunker URI');
-      const bs = BunkerSigner.fromBunker(hexToBytes(N.bunker.clientSk), bp, { pool: new SimplePool() });
-      activeBunker = bs;
-      await bs.connect().catch(() => {});
-      const pk = await bs.getPublicKey();
-      sg = { type: 'nip46', pubkey: pk, sign: (t) => bs.signEvent(t), enc: (txt) => bs.nip44Encrypt(pk, txt), dec: (ct) => bs.nip44Decrypt(pk, ct) };
-    } else {
-      // never fall back to the seed key when another identity was chosen but isn't ready (e.g. the
-      // NIP-07 extension hasn't injected window.nostr yet): events would go out under the wrong key
-      if (N.signer !== 'seed') throw new Error(N.signer === 'nip07' ? 'your signing extension isn’t ready yet' : 'your chosen signer isn’t available');
-      const sk = seedSk(); if (!sk) throw new Error('wallet has no seed yet');
-      sg = withSelfCrypt({ type: 'seed', sk, pubkey: getPublicKey(sk), sign: async (t) => finalizeEvent(t, sk) });
-    }
-    signerCache = sg;
+  const epoch = signerEpoch;
+  const p = (async () => {
+    const sg = await buildSigner(N);
+    // the choice changed while this was being built (e.g. an extension prompt left open): drop it
+    if (epoch !== signerEpoch) { try { sg._close?.(); } catch {} throw new Error('the signer was changed, try again'); }
+    signerCache = sg; activeClose = sg._close || null;
     return sg;
-  })().finally(() => { signerPromise = null; });
-  return signerPromise;
+  })().finally(() => { if (signerPromise === p) signerPromise = null; });
+  signerPromise = p;
+  return p;
 }
 // NIP-44 encryption to our own key (NIP-60 wallet data), for signers that hold the key here
 function withSelfCrypt(sg) {
@@ -111,17 +132,15 @@ export async function setSigner(type, data) {
   } else if (type !== 'seed') {
     throw new Error('unknown signer');
   }
-  const prev = { signer: N.signer, nsec: N.nsec, bunker: N.bunker };
+  // a bunker is connected FIRST, before anything is changed: a dead or mistyped one leaves the current
+  // setup exactly as it was. (The connection made here is the one that is kept, so a one-time bunker
+  // secret is only used once.)
+  const built = type === 'nip46' ? await buildSigner({ signer: type, nsec: nextNsec, bunker: nextBunker }) : null;
   N.signer = type;
   N.nsec = nextNsec;
   N.bunker = nextBunker;
   resetSignerCache();
-  // make sure the new signer really works before keeping it (a mistyped or offline bunker would
-  // otherwise leave every Nostr feature failing); on failure go back to what was set before
-  if (type === 'nip46') {
-    try { await signer(); }
-    catch (e) { Object.assign(N, prev); resetSignerCache(); save(); throw e; }
-  }
+  if (built) { signerCache = built; activeClose = built._close || null; }
   save();
   emit('signer');
 }
@@ -146,6 +165,7 @@ C.setQuoteKeyProvider(() => {
 export async function queryAnswered(urls, filter, ms = 6000) {
   const found = new Map();
   let answered = 0;
+  const total = new Set(urls).size;
   await Promise.all([...new Set(urls)].map(async (url) => {
     try {
       const r = await pool.ensureRelay(url, { connectionTimeout: ms });
@@ -159,12 +179,16 @@ export async function queryAnswered(urls, filter, ms = 6000) {
       });
     } catch {}
   }));
-  return { events: [...found.values()], answered };
+  return { events: [...found.values()], answered, total };
 }
 
 export async function publish(ev, extra = []) {
-  const targets = [...new Set([...relays(), ...remoteRelays(extra)])];
-  const res = await Promise.allSettled(pool.publish(targets, ev));
+  const own = relays(), more = remoteRelays(extra).filter((u) => !own.includes(u));
+  // relays named by someone else get a throwaway pool without auto-reconnect, closed right after: otherwise a
+  // single publish would leave a permanent, re-connecting link to a stranger's server
+  const oneShot = more.length ? new SimplePool() : null;
+  const res = await Promise.allSettled([...pool.publish(own, ev), ...(oneShot ? oneShot.publish(more, ev) : [])]);
+  if (oneShot) { try { oneShot.close(more); } catch {} try { oneShot.destroy?.(); } catch {} }
   if (!res.some((r) => r.status === 'fulfilled')) throw new Error('no relay accepted the event');
   return ev;
 }
@@ -185,6 +209,9 @@ export function startInbox() {
   inboxSub = pool.subscribeMany(relays(), { kinds: [1059, 4], '#p': [pk], since: N.lastDM - 2 * 86400 }, {
     onevent: (ev) => {
       if (seen.has(ev.id)) return;
+      // too many unanswered incoming rows already (anyone can send unauthenticated DMs): leave this one for
+      // later, unmarked, so it is picked up again once the rows are cleared, instead of being lost
+      if (S.history.filter((x) => x.kind === 'ecash-in' && x.status === 'pending').length >= 100) return;
       mark(ev);
       let content = '';
       try {
@@ -237,9 +264,6 @@ async function incoming(token, req, payload) {
   try {
     let t; try { t = C.parseToken(token); } catch { return; }
     const known = !!mintOf(t.mint);
-    // unauthenticated DMs can't be allowed to fill the history without limit, from known mints either
-    if (S.history.filter((x) => x.kind === 'ecash-in' && x.status === 'pending').length >= 100) return;
-    if (!known && S.history.filter((x) => x.kind === 'ecash-in' && x.status === 'pending' && !mintOf(x.mint)).length >= 20) return;
     // Never auto-fetch mint metadata for unknown mints from unauthenticated incoming DMs (SSRF/IP-leak protection)
     const ok = known ? await fullySatisfies(req, t, token) : satisfies(req, t);
     const h = C.H({ kind: 'ecash-in', amount: t.amount, unit: t.unit, mint: t.mint, status: 'pending', token, memo: payload?.memo || (req ? 'payment request' : 'nostr message'), prId: req?.id, ...(req && !ok ? { warn: 'short' } : {}) });
@@ -394,7 +418,7 @@ export async function npcSetMint(url) {
 }
 let npcBusy = false;
 export async function npcSync() {
-  if (!S.npc.enabled || npcBusy) return 0;
+  if (!S.npc.enabled || npcBusy || stopped) return 0; // a stopped (or given-way) tab must not claim payments it can't save
   npcBusy = true;
   let added = 0;
   try {
@@ -649,7 +673,7 @@ async function nwcHandle(cmd, conn) {
 export function watchInvoice(h, ms = 15 * 60e3) {
   const end = Date.now() + ms;
   const tick = async () => {
-    if (h.status !== 'pending' || Date.now() > end) return;
+    if (h.status !== 'pending' || Date.now() > end || stopped) return;
     try { const s = await C.checkInvoice(h); if (s === 'done') { emit('received', h); return; } } catch {}
     setTimeout(tick, 4000);
   };
@@ -680,12 +704,8 @@ export async function discoverMints() {
   const get = (url) => { if (!map.has(url)) map.set(url, { url, reviews: [], announced: false, info: null, _at: 0 }); return map.get(url); };
   for (const ev of ann) for (const u of uTag(ev)) {
     const m = get(u); m.announced = true;
-    // Only take mint info from the mint itself: the event must be signed by the pubkey the mint reports
-    // in its own /v1/info (anyone can publish an event whose `d` tag is their own key)
-    const dTag = (ev.tags.find((t) => t[0] === 'd') || [])[1];
-    if (dTag && dTag === ev.pubkey && mintOf(u)?.pubkey === ev.pubkey && ev.created_at >= m._at) {
-      try { const parsed = ev.content ? JSON.parse(ev.content) : null; if (parsed && typeof parsed === 'object') { m.info = parsed; m._at = ev.created_at; } } catch {}
-    }
+    // The content of an announcement is not authenticated (anyone can publish one for any mint), so it is never
+    // used for names or descriptions: the list shows the mint's address. Details come from the mint itself once added.
   }
   const latest = new Map(); // one review per author per mint
   for (const ev of recs) for (const u of uTag(ev)) {
@@ -795,7 +815,7 @@ async function publishNutzapInfo(on) {
   return publish(await sg.sign({ kind: 10019, created_at: now(), tags, content: '' }));
 }
 export async function nutzapEnable(on) {
-  if (on) { await publishNutzapInfo(true); NZ.enabled = true; NZ.pubHash = JSON.stringify([relays(), S.mints.map((m) => m.url)]); if (!NZ.since) NZ.since = now() - 3 * 86400; }
+  if (on) { await publishNutzapInfo(true); NZ.enabled = true; NZ.pubHash = JSON.stringify([relays(), S.mints.map((m) => m.url), N.signer, N.bunker?.uri || '']); if (!NZ.since) NZ.since = now() - 3 * 86400; }
   else { NZ.enabled = false; await publishNutzapInfo(false).catch(() => {}); }
   save(); startNutzaps();
 }
@@ -810,7 +830,7 @@ export async function startNutzaps() {
   let pk; try { pk = (await signer()).pubkey; } catch { return; }
   if (gen !== nzGen || stopped || !NZ.enabled) return; // restarted or stopped meanwhile: don't leak a second subscription
   // our mints or relays changed since we last published: publish again
-  const hash = JSON.stringify([relays(), S.mints.map((m) => m.url)]);
+  const hash = JSON.stringify([relays(), S.mints.map((m) => m.url), N.signer, N.bunker?.uri || '']);
   if (NZ.pubHash !== hash) { publishNutzapInfo(true).then(() => { NZ.pubHash = hash; save(); }).catch(() => {}); }
   nzSub = pool.subscribeMany(relays(), { kinds: [9321], '#p': [pk], since: Math.max(0, (NZ.since || now()) - 86400) }, {
     onevent: (ev) => { redeemNutzap(ev).catch((e) => console.error('nutzap', e)); },
@@ -828,14 +848,14 @@ async function redeemNutzap(ev) {
     const url = normUrl(tag('u') || ''), unit = tag('unit') || 'sat';
     const proofs = ev.tags.filter((t) => t[0] === 'proof').map((t) => { try { return JSON.parse(t[1]); } catch { return null; } }).filter(Boolean);
     // Clamp NZ.since to now() so a forged future created_at can never poison nutzap sync permanently
-    const done = () => { NZ.seen = [ev.id, ...NZ.seen].slice(0, 500); NZ.since = Math.max(NZ.since || 0, Math.min(now(), ev.created_at, nzRetryAt())); if (NZ.retryAt && ev.created_at <= NZ.retryAt) NZ.retryAt = 0; save(); };
+    const done = () => { if (NZ.tries) delete NZ.tries[ev.id]; NZ.seen = [ev.id, ...NZ.seen].slice(0, 500); NZ.since = Math.max(NZ.since || 0, Math.min(now(), ev.created_at, nzRetryAt())); if (NZ.retryAt && ev.created_at <= NZ.retryAt) NZ.retryAt = 0; save(); };
     if (!url || !proofs.length || !mintOf(url)) return done(); // only from mints we listed
     let t;
     try { t = C.parseToken(getEncodedToken({ mint: url, proofs, unit, memo: ev.content || undefined })); }
     catch { return done(); } // malformed proof payload: mark done so it doesn't error forever
     let h;
     // a network hiccup: try again next time; anything else (spent, not our key, bad proofs): give up on it
-    try { h = await C.receiveEcash(t); } catch (e) { if (nutzapRefused(e)) done(); else { NZ.retryAt = Math.min(nzRetryAt(), ev.created_at); save(); } throw e; }
+    try { h = await C.receiveEcash(t); } catch (e) { const n = ((NZ.tries ||= {})[ev.id] || 0) + 1; NZ.tries[ev.id] = n; if (nutzapRefused(e) || n >= 8) done(); else { NZ.retryAt = Math.min(nzRetryAt(), ev.created_at); save(); } throw e; }
     h.nutzap = { from: ev.pubkey, id: ev.id }; if (ev.content) h.memo = ev.content.slice(0, 140);
     done(); emit('nutzap', h);
   } finally { nzBusy.delete(ev.id); }
@@ -881,11 +901,35 @@ const hooks = [];
 export const onLifecycle = (start, stop) => hooks.push({ start, stop });
 export function stopAll() {
   stopped = true; stopInbox(); stopNwc(); stopNutzaps(); clearInterval(npcTimer); npcDisconnect(); resetSignerCache();
+  clearInterval(relayWatch); relayWatch = null; clearInterval(nip07Wait); nip07Wait = null;
   hooks.forEach((h) => { try { h.stop(); } catch {} });
+}
+// a signing extension can inject window.nostr a moment after the page loads: wait for it, then start again
+let nip07Wait = null;
+function waitForNip07() {
+  if (nip07Wait || N.signer !== 'nip07' || window.nostr) return;
+  let tries = 0;
+  nip07Wait = setInterval(() => {
+    if (window.nostr || ++tries > 60 || stopped || N.signer !== 'nip07') { clearInterval(nip07Wait); nip07Wait = null; if (window.nostr && !stopped) startAll(); }
+  }, 500);
+}
+// A relay that reconnects by itself resumes subscriptions only from "now" on, so a NIP-17 payment that was
+// back-dated and sent during the gap would be filtered out: when any relay comes back, listen again from lastDM.
+let relayUp = new Set(), relayWatch = null;
+function watchRelays() {
+  if (relayWatch) return;
+  relayWatch = setInterval(() => {
+    if (stopped) return;
+    const up = new Set([...pool.listConnectionStatus().entries()].filter(([, ok]) => ok).map(([u]) => u));
+    const back = [...up].some((u) => !relayUp.has(u) && relays().includes(u)) && relayUp.size > 0;
+    relayUp = up;
+    if (back) { if (S.pr.enabled) startInbox(); startNutzaps().catch(() => {}); }
+  }, 15000);
 }
 export function startAll() {
   if (!S.mnemonic) return;
   stopped = false;
+  waitForNip07(); watchRelays();
   hooks.forEach((h) => { try { h.start(); } catch {} });
   if (S.pr.enabled) startInbox(); else stopInbox();
   if (S.nwc.enabled) startNwc(); else stopNwc();
@@ -894,5 +938,8 @@ export function startAll() {
   if (S.npc.enabled) { npcSync().catch(() => {}); npcConnect(); npcTimer = setInterval(() => { if (!document.hidden) npcSync().catch(() => {}); }, 120000); }
   else npcDisconnect();
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && S.npc.enabled) npcSync().catch(() => {}); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.npc.enabled && !stopped) npcSync().catch(() => {}); });
 export { fmt, host, getTokenMetadata };
+
+// a different signer is a different identity: listen for its nutzaps and publish its info
+on('signer', () => { startNutzaps().catch(() => {}); });

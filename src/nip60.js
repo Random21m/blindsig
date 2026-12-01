@@ -48,7 +48,9 @@ async function fetchLive(sg) {
   const tok = rt.events, del = rd.events, wal = rw.events;
   // "no wallet event" is only believable if at least one relay actually answered. A dead network gives
   // the same empty list, and publishing a fresh wallet event then would replace another app's wallet.
-  if (!wal.length && !rw.answered) throw new Error('no relay answered, try again when you are online');
+  // Every relay has to have answered, not just one: the wallet event may sit on a slow or auth-gated relay while
+  // a newly added one is simply empty, and a fresh event would then replace the other app's wallet everywhere.
+  if (!wal.length && rw.answered < rw.total) throw new Error('not every relay answered, try again when you are online');
   const gone = new Set();
   for (const ev of del) for (const t of ev.tags) if (t[0] === 'e' && t[1]) gone.add(t[1]);
   const seen = new Set(), live = [];
