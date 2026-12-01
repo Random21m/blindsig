@@ -26,7 +26,7 @@ const events = new EventTarget();
 export const on = (name, f) => events.addEventListener(name, (e) => f(e.detail));
 const emit = (name, detail) => events.dispatchEvent(new CustomEvent(name, { detail }));
 
-export const pool = new SimplePool();
+export const pool = new SimplePool({ enableReconnect: true });
 // Well-formed wss:// relays. Plain ws:// sends everything in clear text, so it is only accepted for
 // relays that never cross the public internet (localhost, .local, .onion, private LAN addresses),
 // which keeps self-hosted relays (e.g. on an Umbrel) working.
@@ -72,6 +72,9 @@ export function signer() {
       const pk = await bs.getPublicKey();
       sg = { type: 'nip46', pubkey: pk, sign: (t) => bs.signEvent(t), enc: (txt) => bs.nip44Encrypt(pk, txt), dec: (ct) => bs.nip44Decrypt(pk, ct) };
     } else {
+      // never fall back to the seed key when another identity was chosen but isn't ready (e.g. the
+      // NIP-07 extension hasn't injected window.nostr yet): events would go out under the wrong key
+      if (N.signer !== 'seed') throw new Error(N.signer === 'nip07' ? 'your signing extension isn’t ready yet' : 'your chosen signer isn’t available');
       const sk = seedSk(); if (!sk) throw new Error('wallet has no seed yet');
       sg = withSelfCrypt({ type: 'seed', sk, pubkey: getPublicKey(sk), sign: async (t) => finalizeEvent(t, sk) });
     }
@@ -788,7 +791,7 @@ async function redeemNutzap(ev) {
     catch { return done(); } // malformed proof payload: mark done so it doesn't error forever
     let h;
     // a network hiccup: try again next time; anything else (spent, not our key, bad proofs): give up on it
-    try { h = await C.receiveEcash(t); } catch (e) { if (!/fetch|network|timeout|offline/i.test(e.message || '')) done(); else { NZ.retryAt = Math.min(nzRetryAt(), ev.created_at); save(); } throw e; }
+    try { h = await C.receiveEcash(t); } catch (e) { if (!/fetch|network|timeout|offline|\b(429|5\d\d)\b|too many|unavailable|overload|busy|try again/i.test(e.message || '')) done(); else { NZ.retryAt = Math.min(nzRetryAt(), ev.created_at); save(); } throw e; }
     h.nutzap = { from: ev.pubkey, id: ev.id }; if (ev.content) h.memo = ev.content.slice(0, 140);
     done(); emit('nutzap', h);
   } finally { nzBusy.delete(ev.id); }
