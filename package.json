@@ -4,7 +4,8 @@
   "description": "Cypherpunk Cashu ecash wallet PWA",
   "scripts": {
     "build": "node build.mjs",
-    "serve": "npx serve docs"
+    "serve": "npx serve docs",
+    "test": "node --test \"tests/**/*.test.{js,mjs}\""
   },
   "dependencies": {
     "@cashu/cashu-ts": "^4.14.0",
