@@ -35,6 +35,8 @@ function rsaVerify(alg, raw, msg, sig) {
   const spec = DIGEST_INFO[alg]; if (!spec) return false;
   let start = 1, elen = raw[0];
   if (elen === 0) { elen = (raw[1] << 8) | raw[2]; start = 3; }
+  // lengths are checked on the raw bytes first: even turning a huge number into a BigInt is slow
+  if (elen < 1 || elen > 8 || raw.length - start - elen > 513) return false;
   const e = toBig(raw.subarray(start, start + elen)), nb = raw.subarray(start + elen);
   const n = toBig(nb);
   // sizes are bounded before any maths: a hostile zone could otherwise hand us a huge exponent or modulus and keep
