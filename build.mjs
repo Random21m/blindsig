@@ -133,6 +133,9 @@ try {
   if (!vm) fail("src/store.js has no `export const VERSION = 'x.y.z';` line");
   const ver = vm[1];
   if (ver !== pkg.version) fail(`src/store.js VERSION is ${ver} but package.json is ${pkg.version}`);
+  if (!readFileSync('README.md', 'utf8').includes(`badge/version-${ver}-`)) fail(`README.md version badge is not ${ver}`);
+  // PNG icons are carried over from the last build: anything else in icons/ is a stale leftover
+  for (const f of readdirSync(st('icons'))) if (f.endsWith('.png') && !ICONS.includes(f)) fail(`icons/${f} is not in the ICONS list (stale file?)`);
 
   // 8. service worker build id. It's a hash of the built files, so unchanged sources give
   //    byte-identical output, and any change gets a new cache name. Only the id goes in
@@ -141,8 +144,22 @@ try {
   const swPath = st('sw.js');
   const swTemplate = readFileSync(swPath, 'utf8');
   if (swTemplate.split('__BUILD__').length !== 2) fail('public/sw.js must contain __BUILD__ exactly once');
+  if (swTemplate.split('__LAZY__').length !== 2) fail('public/sw.js must contain __LAZY__ exactly once');
+  // files the worker precaches besides its fixed shell: every language file and the Latin fonts
+  const lazy = [
+    ...readdirSync(st('i18n')).filter((f) => f.endsWith('.json')).sort().map((f) => `./i18n/${f}`),
+    ...readdirSync(st('fonts/files')).filter((f) => /-latin-\d+-normal\.woff2$/.test(f)).sort().map((f) => `./fonts/files/${f}`),
+  ];
+  const shellList = (swTemplate.match(/const SHELL = (\[[^\]]*\])/) || [])[1];
+  if (!shellList) fail('public/sw.js has no SHELL list');
+  // the worker's whole install is all-or-nothing, so one missing file would stop every update
+  for (const u of [...JSON.parse(shellList.replace(/'/g, '"')), ...lazy]) {
+    const rel = u.replace(/^\.\//, '');
+    if (rel && !existsSync(st(rel))) fail(`public/sw.js precaches ${u} but the build did not produce it`);
+  }
+  const swDone = swTemplate.replace('__LAZY__', JSON.stringify(lazy));
   const id = treeHash(STAGE);
-  writeFileSync(swPath, swTemplate.replace('__BUILD__', id));
+  writeFileSync(swPath, swDone.replace('__BUILD__', id));
   // what the live site is running, so the app can tell when it's behind (Settings → About)
   writeFileSync(st('version.json'), JSON.stringify({ version: ver, build: id }));
 
