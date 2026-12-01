@@ -5,7 +5,7 @@ export const KEY = 'blindsig.v1';
 export const VERSION = '1.26.3';
 
 export const DEFAULT_SETTINGS = {
-  theme: 'green', // green | white | amber | orange
+  theme: 'green', // green | white | amber | orange | gray
   lang: '', // '' = follow the device language
   keypad: true,
   sounds: true,

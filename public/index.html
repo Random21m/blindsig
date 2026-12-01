@@ -53,6 +53,10 @@ ambient theme lighting, crisp inline SVG iconography, JetBrains Mono tabular num
   --up:#6ee29b;--ac:#e08252;--ac-hi:#ef9b6f;--ac-lo:#c46436;--ac-ink:#1f1008;
   --ac-soft:rgba(224,130,82,.14);--ac-border:rgba(224,130,82,.40);
   --ac-ambient:rgba(224,130,82,.10);--glow:rgba(224,130,82,.28);--warn:#e5b862;--err:#e76c6c}
+[data-accent=gray]{
+  --ac:#aeb2b8;--ac-hi:#c8cbd1;--ac-lo:#8e939b;--ac-ink:#111318;
+  --ac-soft:rgba(174,178,184,.12);--ac-border:rgba(174,178,184,.34);
+  --ac-ambient:rgba(174,178,184,.085);--glow:rgba(174,178,184,.24)}
 
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
@@ -566,8 +570,9 @@ select.field{appearance:none;-webkit-appearance:none;background-image:linear-gra
 .tg input:focus-visible + i{outline:2px solid var(--ac);outline-offset:2px}
 
 /* Theme Swatch Cards */
-.themes{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:8px}
+.themes{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-bottom:8px}
 .th{
+  flex:0 0 calc(50% - 5px);
   display:flex;flex-direction:column;align-items:center;gap:10px;padding:16px 10px;
   border-radius:var(--r);
   background:linear-gradient(180deg,rgba(31,37,48,.9) 0%,rgba(23,27,36,.95) 100%);
@@ -582,6 +587,7 @@ select.field{appearance:none;-webkit-appearance:none;background-image:linear-gra
 .sw-white{background:radial-gradient(circle at 32% 30%,#ffffff,#cdc7bc);box-shadow:0 6px 18px rgba(240,236,228,.28)}
 .sw-amber{background:radial-gradient(circle at 32% 30%,#fbe0a2,#dc9e40);box-shadow:0 6px 18px rgba(243,188,101,.42)}
 .sw-orange{background:radial-gradient(circle at 32% 30%,#f4ad84,#c46436);box-shadow:0 6px 18px rgba(224,130,82,.42)}
+.sw-gray{background:radial-gradient(circle at 32% 30%,#d5d8de,#7b8088);box-shadow:0 6px 18px rgba(174,178,184,.34)}
 
 .keys button{
   width:100%;display:flex;justify-content:space-between;align-items:center;gap:10px;
