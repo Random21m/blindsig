@@ -6,10 +6,11 @@ import { wordlist } from '@scure/bip39/wordlists/english.js';
 import { getEncodedTokenBinary, getDecodedTokenBinary } from '@cashu/cashu-ts';
 import QRCode from 'qrcode';
 import jsQR from 'jsqr';
+import { decode as decodeBolt11 } from 'light-bolt11-decoder';
 import { UR, UREncoder, URDecoder } from '@gandlaf21/bc-ur';
 import {
   S, save, VERSION, DEFAULT_SETTINGS, getProofs, bal, total, sum, mintOf, mintLabel, host, esc, fmt, fmtParts, unitLabel,
-  toBase, isFiatUnit, fiatOf, FIAT_CURRENCIES, KEY, wipeStore, storageKind, pinOn, pinInfo, setPin, clearPin, setLockAfter, flushSave,
+  toBase, isFiatUnit, decimals, fiatOf, FIAT_CURRENCIES, KEY, wipeStore, storageKind, pinOn, pinInfo, setPin, clearPin, setLockAfter, flushSave,
   decoyOn, inDecoy, freshState, setDecoy, editDecoy, clearDecoy, isMainPin, isDecoyPin,
   encryptBackup, decryptBackup, replaceState, changedSettings, resetSettings,
 } from './store.js';
@@ -107,11 +108,10 @@ function qrToken(wrap, token) {
 
 /* ================= amount input + keypad ================= */
 function amountField(id, hint, unit = S.unit) {
-  const fiat = isFiatUnit(unit);
   const p = fmtParts(0, unit);
-  return `<div class="amtwrap"><label class="amt"><span class="amt-pre">${esc(p.pre)}</span><input id="${id}" data-unit="${esc(unit)}" ${st.keypad ? 'inputmode="none" readonly' : `inputmode="${fiat ? 'decimal' : 'numeric'}"`} placeholder="0" autocomplete="off" aria-label="Amount"><span class="amt-post">${esc(p.post)}</span></label>
+  return `<div class="amtwrap"><label class="amt"><span class="amt-pre">${esc(p.pre)}</span><input id="${id}" data-unit="${esc(unit)}" ${st.keypad ? 'inputmode="none" readonly' : `inputmode="${decimals(unit) > 0 ? 'decimal' : 'numeric'}"`} placeholder="0" autocomplete="off" aria-label="Amount"><span class="amt-post">${esc(p.post)}</span></label>
     <p class="hint" data-hint="${id}">${hint}</p>
-    ${st.keypad ? `<div class="kp" data-for="${id}">${['1', '2', '3', '4', '5', '6', '7', '8', '9', fiat ? '.' : '', '0', '⌫'].map((k) => (k ? `<button type="button" data-k="${k}">${k}</button>` : '<span></span>')).join('')}</div>` : ''}</div>`;
+    ${st.keypad ? `<div class="kp" data-for="${id}">${['1', '2', '3', '4', '5', '6', '7', '8', '9', decimals(unit) > 0 ? '.' : '', '0', '⌫'].map((k) => (k ? `<button type="button" data-k="${k}">${k}</button>` : '<span></span>')).join('')}</div>` : ''}</div>`;
 }
 function bindKeypads(b) {
   $$('.kp', b).forEach((kp) => {
@@ -127,7 +127,7 @@ function bindKeypads(b) {
     };
   });
   $$('.amt input', b).forEach((i) => i.addEventListener('input', () => {
-    if (!st.keypad) i.value = i.value.replace(isFiatUnit(i.dataset.unit) ? /[^0-9.]/g : /\D/g, '');
+    if (!st.keypad) i.value = i.value.replace(decimals(i.dataset.unit) > 0 ? /[^0-9.]/g : /\D/g, '');
     // long amounts: widen the box to fit every digit and shrink the digits to fit the screen
     const n = i.value.length;
     if (n <= 7) { i.style.fontSize = ''; i.style.maxWidth = ''; return; }
@@ -180,8 +180,10 @@ function stamp(ts) {
 }
 // small live BTC price in the top bar, in the theme's accent colour
 let shownPrice = 0, dirTimer;
+// the saved price only while it's recent: an old one (offline for a while) would show wrong fiat values
+const livePrice = (cur) => (C.priceAge() < 30 * 60e3 ? S.price[cur] || 0 : 0);
 function btcPrice() {
-  const el = $('#btcPrice'), price = st.fiat ? S.price[st.fiatCur] : 0;
+  const el = $('#btcPrice'), price = st.fiat ? livePrice(st.fiatCur) : 0;
   el.hidden = !price;
   if (!price) return;
   $('#btcVal').textContent = price.toLocaleString('en-US', { style: 'currency', currency: st.fiatCur, maximumFractionDigits: 0 });
@@ -322,7 +324,9 @@ function render() {
   scramble($('#bal'), p.value);
   fitBal();
   $('.balrow').setAttribute('aria-pressed', String(!!st.hideAmounts));
-  $('#fiat').textContent = S.unit === 'sat' && st.fiat && !st.hideAmounts ? fiatOf(total('sat')) : '';
+  // screen readers hear the balance too, not only what tapping it does
+  $('.balrow').setAttribute('aria-label', st.hideAmounts ? 'Show or hide amounts' : `${p.pre}${p.value}${p.post ? ' ' + p.post : ''} · Show or hide amounts`);
+  $('#fiat').textContent = S.unit === 'sat' && st.fiat && livePrice(st.fiatCur) && !st.hideAmounts ? fiatOf(total('sat')) : '';
   btcPrice();
   $('#mintBal').textContent = S.mints.length > 1 && m && !st.hideAmounts ? `${fmt(bal(m.url))} at this mint` : '';
   // backup reminder: never backed up (or not for a month) once there's money and some history;
@@ -381,7 +385,9 @@ function render() {
 
 // big sends: with a PIN set, ask for it (or Face ID) before more than st.confirmOver sats leave
 async function bigOk(amount, unit = S.unit) {
-  const sats = unit === 'sat' ? amount : unit === 'msat' ? amount / 1000 : 0;
+  // fiat units: converted at the current price; with no price (or an unknown unit) always ask
+  const fp = isFiatUnit(unit) ? S.price[unit.toUpperCase()] : 0;
+  const sats = unit === 'sat' ? amount : unit === 'msat' ? amount / 1000 : fp > 0 ? ((amount / 10 ** decimals(unit)) / fp) * 1e8 : Infinity;
   if (!st.confirmOver || !pinOn() || sats <= st.confirmOver) return true;
   return L.authorize(`Sending ${fmt(amount, unit)}`);
 }
@@ -551,7 +557,7 @@ function receiveSheet(tab = 'ecash', prefill = '') {
   if (st.p2pkQuick && k) tabs.push(['lock', 'Lock key']);
   sheet('Receive', `${seg(tabs, tab)}
     <div class="pane" data-p="ecash" ${tab !== 'ecash' ? 'hidden' : ''}>
-      <textarea id="tok" rows="4" placeholder="Paste a cashu token" spellcheck="false" autocapitalize="off"></textarea>
+      <textarea id="tok" rows="4" placeholder="Paste a cashu token" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
       <div class="btnrow"><button class="btn" id="pst">Paste</button><button class="btn" id="scn">Scan</button>${st.nfcQuick && 'NDEFReader' in window ? '<button class="btn" id="nfc">NFC</button>' : ''}</div>
       <div id="prev"></div>
       <input id="hcode" class="field" placeholder="Code to unlock it" autocomplete="off" autocapitalize="characters" spellcheck="false" hidden>
@@ -790,7 +796,7 @@ function sendSheet(tab = 'ecash', prefill = '') {
     </div>
     <div class="pane" data-p="ln" ${tab !== 'ln' ? 'hidden' : ''}>
       ${S.contacts?.length ? `<div class="cts" role="list" aria-label="Contacts">${[...S.contacts].sort((p, q) => (q.last || 0) - (p.last || 0)).slice(0, 8).map((c) => `<button role="listitem" class="ctc" data-id="${esc(c.id)}"><b dir="auto">${esc(c.name)}</b></button>`).join('')}${S.contacts.length > 8 ? '<button class="ctc more" id="ctAll">All contacts</button>' : ''}</div>` : ''}
-      <textarea id="ln" rows="3" placeholder="Invoice, address, LNURL, offer, request or bitcoin address" spellcheck="false" autocapitalize="off"></textarea>
+      <textarea id="ln" rows="3" placeholder="Invoice, address, LNURL, offer, request or bitcoin address" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
       <div class="btnrow"><button class="btn" id="pst">Paste</button><button class="btn" id="scn">Scan</button></div>
       ${hasNfc() ? '<button class="btn wide" id="tap">Tap a payment terminal (NFC)</button>' : ''}
       <div id="lnx"></div>
@@ -815,7 +821,7 @@ function sendSheet(tab = 'ecash', prefill = '') {
       const code = withCode && !hashRaw ? C.newHtlcCode() : undefined, hash = withCode && hashRaw ? hashRaw : undefined;
       let h;
       const blind = !!(lockTo && $('#blk', b).checked);
-      try { h = await C.sendEcash(a, { memo: $('#memo', b).value.trim() || undefined, lockTo, returnAfter, offline, blind, code, hash }); }
+      try { h = await C.sendEcash(a, { memo: $('#memo', b).value.trim() || undefined, lockTo, returnAfter: returnAfter > 0 ? returnAfter : undefined, offline, blind, code, hash }); }
       catch (e) { if (offline) throw new Error('No exact match for offline sending. Turn off offline mode or pick another amount.'); throw e; }
       render(); tokenView(h); C.watchSent(sentClaimed);
       FX.play('sent'); FX.buzz('sent'); // money leaving: the send sound, no confetti
@@ -880,7 +886,7 @@ function sendSheet(tab = 'ecash', prefill = '') {
       if (stage === 'offer' || stage === 'chain') {
         const kind = stage === 'offer' ? 'bolt12' : 'onchain';
         if (!C.supports(S.active, 'melt', kind)) return toast(kind === 'bolt12' ? 'This mint can’t pay BOLT12 offers.' : 'This mint can’t send on-chain.', 'err');
-        x.innerHTML = amountField('oamt', kind === 'bolt12' ? 'Leave empty if the offer has an amount' : `Available: ${esc(fmt(bal(S.active)))}`) + (kind === 'onchain' ? limitNote(C.supports(S.active, 'melt', 'onchain')) : '');
+        x.innerHTML = amountField('oamt', kind === 'bolt12' ? 'Leave empty if the offer has an amount' : `Available: ${esc(fmt(bal(S.active)))}`, kind === 'bolt12' ? 'sat' : S.unit) + (kind === 'onchain' ? limitNote(C.supports(S.active, 'melt', 'onchain')) : '');
         bindKeypads(x);
         if (chainInfo?.sats && S.unit === 'sat') { const oa = $('#oamt', b); oa.value = String(chainInfo.sats); oa.dispatchEvent(new Event('input')); }
         stage = stage === 'offer' ? 'offeramt' : 'chainamt'; setPay('Get quote'); return;
@@ -902,7 +908,7 @@ function sendSheet(tab = 'ecash', prefill = '') {
         const okMint = N.requestMintOk(req, S.active), fee = okMint ? N.requestFee(req, S.active) : 0;
         const alt = req.mints.find((u) => mintOf(u));
         const short = req.amount && req.amount + fee > bal(S.active);
-        x.innerHTML = kv([['Amount', req.amount ? `<b>${esc(fmt(req.amount, req.unit))}</b>` : 'Payer chooses'], fee && ['Fee from this mint', esc(fmt(fee, req.unit))], fee && req.amount && ['Total', `<b>${esc(fmt(req.amount + fee, req.unit))}</b>`], req.memo && ['For', `<span dir="auto">${esc(req.memo)}</span>`], ['Mints', req.mints.length ? esc(req.mints.map(host).join(', ')) + (req.strict ? '' : ' (preferred)') : 'Any'], req.lock && ['Locked to', esc(req.lock.slice(0, 14)) + '…'], ['Delivery', req.transport ? (req.transport.type === 'post' ? 'HTTP POST' : 'nostr') : terminal ? 'Back to the terminal (NFC)' : 'none']])
+        x.innerHTML = kv([['Amount', req.amount ? `<b>${esc(fmt(req.amount, req.unit))}</b>` : 'Payer chooses'], fee && ['Fee from this mint', esc(fmt(fee, req.unit))], fee && req.amount && ['Total', `<b>${esc(fmt(req.amount + fee, req.unit))}</b>`], req.memo && ['For', `<span dir="auto">${esc(req.memo)}</span>`], ['Mints', req.mints.length ? esc(req.mints.map(host).join(', ')) + (req.strict ? '' : ' (preferred)') : 'Any'], req.lock && ['Lock', esc(req.lock.slice(0, 14)) + '…'], ['Delivery', req.transport ? (req.transport.type === 'post' ? 'HTTP POST' : 'nostr') : terminal ? 'Back to the terminal (NFC)' : 'none']])
           + (req.unit !== S.unit ? `<p class="warn">This request is in ${esc(unitLabel(req.unit))}. Switch unit first.</p>` : '')
           + (okMint ? '' : `<p class="warn">The request only accepts ${esc(req.mints.map(host).join(', '))}.</p>${alt ? `<button class="btn wide" id="swm">Switch to ${esc(host(alt))}</button>` : ''}`)
           + (fee ? '<p class="dim small">This mint isn’t on the request’s list, so the recipient adds a fee to move the ecash to theirs.</p>' : '')
@@ -918,7 +924,7 @@ function sendSheet(tab = 'ecash', prefill = '') {
         const h = await N.payRequest(req, a, terminal && !req.transport ? { deliver: toTerminal } : {});
         render(); done(h, 'Sent'); if (terminal) toast('Sent to the terminal. Check that it shows the payment.'); return;
       }
-      if (stage === 'invoice') { method = 'bolt11'; invoice = v.toLowerCase(); quote = await C.quoteInvoice(invoice); return showQuote(); }
+      if (stage === 'invoice') { method = 'bolt11'; invoice = v.toLowerCase(); invoiceCheck(invoice); quote = await C.quoteInvoice(invoice); return showQuote(); }
       if (stage === 'bip353') return useName(v);
       if (stage === 'lnurl') {
         try { meta = await C.lnurlResolve(v); }
@@ -931,7 +937,7 @@ function sendSheet(tab = 'ecash', prefill = '') {
         if (meta.tag !== 'payRequest') throw new Error('This LNURL isn’t for paying or withdrawing.');
         let desc = ''; try { desc = (JSON.parse(meta.metadata).find((e) => e[0] === 'text/plain') || [])[1] || ''; } catch {}
         const maxCmt = Math.max(0, Math.floor(Number(meta.commentAllowed) || 0));
-        x.innerHTML = `${desc ? `<p class="dim" data-notr>${esc(desc)}</p>` : ''}${amountField('lamt', `${Math.ceil(meta.minSendable / 1000).toLocaleString()}–${Math.floor(meta.maxSendable / 1000).toLocaleString()} sat · have ${esc(fmt(bal(S.active), 'sat'))}`, 'sat')}
+        x.innerHTML = `${desc ? `<p class="dim" data-notr>${esc(desc)}</p>` : ''}${amountField('lamt', `${Math.ceil(meta.minSendable / 1000).toLocaleString()}–${Math.floor(meta.maxSendable / 1000).toLocaleString()} sat · have ${esc(fmt(bal(S.active)))}`, 'sat')}
           ${maxCmt ? `<input id="cmt" class="field" placeholder="Comment (optional)" maxlength="${maxCmt}">` : ''}`;
         bindKeypads(x);
         stage = 'lnamt'; setPay('Get quote'); return;
@@ -971,6 +977,14 @@ function sendSheet(tab = 'ecash', prefill = '') {
     const cta = $('#ctAll', b); if (cta) cta.onclick = () => contactsSheet(() => sendSheet('ln'));
     if (prefill) { ln.value = prefill; ln.oninput(); later(() => pay.click()); }
   });
+}
+// before asking the mint: an invoice with no amount or one that has already expired can't be paid
+function invoiceCheck(inv) {
+  let d; try { d = decodeBolt11(inv); } catch { return; } // undecodable: the mint has the last word
+  const sec = (n) => d.sections.find((x) => x.name === n)?.value;
+  if (sec('amount') == null) throw new Error('amount required');
+  const ts = Number(sec('timestamp')), exp = Number(sec('expiry') ?? 3600);
+  if (ts > 0 && (ts + exp) * 1000 < Date.now()) throw new Error('Invoice expired.');
 }
 function multinutSheet(invoice, amount) {
   const ms = S.mints.filter((m) => (m.units || []).includes(S.unit) && bal(m.url) > 0 && m.info?.nut15);
@@ -1374,7 +1388,7 @@ function giftView(h, fromLog) {
       if (dead) return;
       const amt = h.unit === 'sat' ? Number(h.amount).toLocaleString('en-US') : fmt(h.amount, h.unit);
       await GIFT.draw(canvas, {
-        design: h.gift?.design || 'winter', amount: amt, unit: h.unit === 'sat' ? 'sats' : '', fiat: h.unit === 'sat' && st.fiat ? fiatOf(h.amount) : '',
+        design: h.gift?.design || 'winter', amount: amt, unit: h.unit === 'sat' ? 'sats' : '', fiat: h.unit === 'sat' && st.fiat && livePrice(st.fiatCur) ? fiatOf(h.amount) : '',
         msg: g.msg, from: g.from, link, words: { title: I18N.t('A gift for you'), scan: I18N.t('Scan with your phone camera to claim'), from: g.from ? I18N.t('from ' + g.from) : '', tooBig: I18N.t('This gift has too many small parts to fit in one code. Send the link instead.'), link: I18N.t('Open the link to claim') },
       });
       const nextBlob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
@@ -1473,7 +1487,7 @@ function valueThen(h) {
 }
 function valueRows(h) {
   if ((h.unit || 'sat') !== 'sat' || !st.fiat || !amountOf(h)) return [];
-  const then = valueThen(h), nowP = S.price[st.fiatCur];
+  const then = valueThen(h), nowP = livePrice(st.fiatCur);
   const now = nowP ? (amountOf(h) / 1e8) * nowP : 0;
   const rows = [];
   if (then) rows.push(['Value then', `${esc(fiatMoney(then.v, then.cur))}${then.est ? ` <small class="dim">${esc(I18N.t('(estimated)'))}</small>` : ''}`]);
@@ -1598,14 +1612,14 @@ function mintsSheet(first = false) {
   const rows = S.mints.map((m) => `<li class="mint ${m.url === S.active ? 'act' : ''}">
       <button class="pick" data-u="${esc(m.url)}"><span class="mk" aria-hidden="true">${m.url === S.active ? '●' : '○'}</span>
       ${(() => { const u = (m.units || ['sat']).includes(S.unit) ? S.unit : 'sat', amt = st.hideAmounts ? HIDDEN : fmt(bal(m.url, u), u), long = amt.length > 12;
-        return `<span class="mt"><b>${esc(mintLabel(m))}</b><small>${esc(host(m.url))}${(m.units || []).length > 1 ? ' · ' + m.units.map(unitLabel).join(' ') : ''}</small>${long ? `<span class="mb">${esc(amt)}</span>` : ''}</span>
+        return `<span class="mt"><b>${esc(mintLabel(m))}</b><small>${esc(host(m.url))}${(m.units || []).length > 1 ? ' · ' + esc(m.units.map(unitLabel).join(' ')) : ''}</small>${long ? `<span class="mb">${esc(amt)}</span>` : ''}</span>
       ${long ? '<span></span>' : `<span class="mb">${esc(amt)}</span>`}`; })()}</button>
       <button class="info" data-u="${esc(m.url)}" aria-label="Details for ${esc(mintLabel(m))}">i</button></li>`).join('');
   const sugg = SUGGESTED.filter((s) => !mintOf(s.url)).map((s) => `<li><button class="sug" data-u="${esc(s.url)}"><b>+ ${esc(host(s.url))}</b><small>${esc(s.note)}</small></button></li>`).join('');
   sheet(first ? 'Choose a mint' : 'Mints', `
     ${first ? `<p>${restoring ? 'Add the mints you used before. Each one is scanned for your ecash.' : 'A mint issues ecash against bitcoin it holds. You trust it with your funds, so start small.'}</p>` : ''}
     ${rows ? `<ul class="mints">${rows}</ul>` : ''}
-    <form id="add" class="addm"><input id="mu" class="field" placeholder="https://mint.url" inputmode="url" autocapitalize="off" spellcheck="false"><button class="btn primary" id="ab">Add</button></form>
+    <form id="add" class="addm"><input id="mu" class="field" placeholder="https://mint.url" inputmode="url" autocapitalize="off" spellcheck="false" autocomplete="off"><button class="btn primary" id="ab">Add</button></form>
     ${sugg ? `<h3>Suggested mints</h3><ul class="sugs">${sugg}</ul>` : ''}
     ${restoring ? '<button class="btn wide" id="fnm">Find my mints on nostr</button>' : ''}
     <button class="btn wide" id="dsc">Discover mints</button>
@@ -1660,7 +1674,7 @@ function mintDetails(url, back) {
   const balances = (m.units || ['sat']).map((u) => [unitLabel(u), esc(fmt(bal(url, u), u))]);
   sheet('Mint details', `
     <div class="mhead">${iconUrl ? `<img src="${esc(iconUrl)}" alt="">` : ''}<div><b data-notr>${esc(m.name || host(url))}</b><small data-notr>${esc(host(url))}</small></div></div>
-    ${i.motd ? `<p class="warn">Message from the mint: <span data-notr>${esc(i.motd)}</span></p>` : ''}
+    ${i.motd ? `<p class="warn" dir="auto">${esc(I18N.t('Message from the mint: {0}').replace('{0}', i.motd))}</p>` : ''}
     ${i.description ? `<p data-notr>${esc(i.description)}</p>` : ''}
     ${i.description_long ? `<details class="more"><summary>More about this mint</summary><p class="dim" data-notr>${esc(i.description_long)}</p></details>` : ''}
     ${kv([...balances, ['Version', `<span data-notr>${esc(i.version || '–')}</span>`], ['Units', esc((m.units || ['sat']).join(', '))], ...((i.contact || []).map((c) => [esc(c.method), `<span data-notr>${esc(c.info)}</span>`]))])}
@@ -1689,7 +1703,7 @@ function mintDetails(url, back) {
         + (a.loggedIn ? '<button class="btn wide" id="lgo">Log out</button>' : '<button class="btn primary wide" id="lgi">Log in</button>');
       const lgi = $('#lgi', b); if (lgi) lgi.onclick = () => loginSheet(url, () => mintDetails(url, back));
       const lgo = $('#lgo', b); if (lgo) lgo.onclick = withBusy(lgo, async () => { await C.logout(url); toast('Logged out'); mintDetails(url, back); });
-    });
+    }).catch((e) => { const el = $('#lgn', b); if (el) el.textContent = niceErr(e); });
     if (st.auditor) C.auditInfo(url).then((a) => {
       const el = $('#aud', b); if (!el) return;
       if (!a) { el.innerHTML = `This mint isn’t audited yet.${audUrl ? ` <a href="${esc(audUrl)}" target="_blank" rel="noopener noreferrer">${esc(host(audUrl))}</a>` : ''}`; return; }
@@ -2114,7 +2128,7 @@ function decoyAmounts(b) {
 }
 async function fundDecoy(amount) {
   if (!amount) return null;
-  const h = await C.sendEcash(amount);
+  const h = await C.sendEcash(amount, { unit: 'sat' });
   h.note = I18N.t('Moved to decoy wallet'); save();
   return { id: 'dcy' + Date.now().toString(36), ts: Date.now(), kind: 'ecash-in', status: 'pending', token: h.token, amount, unit: 'sat', mint: h.mint, auto: true };
 }
@@ -2322,7 +2336,7 @@ function contactEdit(c, after) {
 }
 function importNsecSheet() {
   sheet('Import nsec', `<p class="dim">Use a nostr private key as a P2PK key, so ecash locked to your npub can be redeemed here.</p>
-    <input id="ns" class="field" placeholder="nsec1…" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <input id="ns" class="field" type="password" placeholder="nsec1…" autocomplete="off" autocapitalize="off" spellcheck="false">
     <button class="btn primary wide" id="go">Import</button>`, (b) => {
     $('#go', b).onclick = () => { try { C.importNsec($('#ns', b).value); toast('Key imported'); SECTIONS.p2pk(); } catch (e) { toast(niceErr(e), 'err'); } };
   }, { back: SECTIONS.p2pk });
@@ -2370,7 +2384,7 @@ function newSeedSheet() {
 }
 function wipeSheet() {
   sheet('Reset wallet', `<p class="warn">Deletes your seed, mints and all ecash on this device. Without your seed phrase the funds are gone.</p>
-    <p>Type “reset” to confirm.</p><input id="cf" class="field" autocomplete="off" autocapitalize="off">
+    <p>Type “reset” to confirm.</p><input id="cf" class="field" autocomplete="off" autocapitalize="off" spellcheck="false">
     <button class="btn wide danger" id="go" disabled>Reset everything</button>`, (b) => {
     $('#cf', b).oninput = (e) => ($('#go', b).disabled = e.target.value.trim().toLowerCase() !== 'reset');
     $('#go', b).onclick = async () => { N.stopAll(); await wipeStore(); location.replace(location.pathname); };
@@ -2415,7 +2429,7 @@ async function nfcRead(cb, { quiet, any } = {}) {
       for (const rec of ev.message.records) {
         let txt = '';
         if (rec.recordType === 'text' || rec.recordType === 'url' || rec.recordType === 'absolute-url') txt = new TextDecoder(rec.encoding || 'utf-8').decode(rec.data);
-        else if (rec.recordType === 'mime') { try { txt = C.getEncodedToken(getDecodedTokenBinary(new Uint8Array(rec.data.buffer))); } catch {} }
+        else if (rec.recordType === 'mime') { try { txt = C.getEncodedToken(getDecodedTokenBinary(new Uint8Array(rec.data.buffer, rec.data.byteOffset, rec.data.byteLength))); } catch {} }
         const m = txt.match(/cashu[AB][A-Za-z0-9_\-=+/]+/);
         if (m) { ctrl.abort(); FX.buzz('received'); cb(m[0]); return; }
         first = first || txt.trim();
@@ -2467,7 +2481,12 @@ async function startScan(cb) {
       urDec = urDec || new URDecoder();
       try { urDec.receivePart(txt.toLowerCase()); } catch {}
       $('#scanProg').textContent = `Animated code · ${Math.round(urDec.estimatedPercentComplete() * 100)}%`;
-      if (urDec.isComplete() && urDec.isSuccess()) { const out = new TextDecoder().decode(urDec.resultUR().decodeCBOR()); const f = onScan; stopScan(); f && f(out); }
+      if (urDec.isComplete()) {
+        // a finished code that fails to decode (or isn't text) starts over instead of failing every frame
+        let out = null; try { if (urDec.isSuccess()) out = new TextDecoder().decode(urDec.resultUR().decodeCBOR()); } catch {}
+        if (out == null) { urDec = null; $('#scanProg').textContent = ''; return; }
+        const f = onScan; stopScan(); f && f(out);
+      }
       return;
     }
     const f = onScan; stopScan(); f && f(txt.trim());
