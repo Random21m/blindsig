@@ -603,6 +603,25 @@ export async function sendEcash(amount, { memo, lockTo, returnAfter, offline, ke
   });
 }
 const inflightSwaps = new Set();
+// The mint refused to replay a saved swap but its inputs are spent, so it did sign our outputs: ask
+// for those signatures again (NUT-09) using the blinded messages we saved, and unblind them here.
+async function restoreSavedOutputs(w, sp) {
+  const ods = [...(sp.sendOutputs || []), ...(sp.keepOutputs || [])].map((o) => OutputData.deserialize(o));
+  if (!ods.length) return null;
+  const r = await w.mint.restore({ outputs: ods.map((o) => o.blindedMessage) });
+  const bySig = new Map((r.outputs || []).map((o, i) => [o.B_, r.signatures[i]]));
+  const toProofs = async (list) => {
+    const out = [];
+    for (const s of list || []) {
+      const od = OutputData.deserialize(s), sig = bySig.get(od.blindedMessage.B_);
+      if (!sig || Amount.from(sig.amount).isZero()) continue;
+      await w.keyChain.ensureKeysetKeys(sig.id);
+      out.push(od.toProof(sig, w.getKeyset(sig.id)));
+    }
+    return out;
+  };
+  return { send: await toProofs(sp.sendOutputs), keep: await toProofs(sp.keepOutputs) };
+}
 let recoveringSwaps = false;
 // Finish locked sends whose answer never arrived. The saved swap is replayed byte for byte: a mint
 // that kept its answer (NUT-19) returns it again. If the inputs are still unspent the swap never
@@ -625,9 +644,12 @@ export async function recoverSwaps(getWallet = walletFor) {
           catch (err) {
             if (!isMintOperationError(err)) throw err;
             const g = await w.groupProofsByState(inputs);
-            if (g.unspent.length === inputs.length) { S.swaps = S.swaps.filter((x) => x.id !== e.id); save(); }
-            else console.warn('locked send could not be recovered yet', err);
-            return;
+            if (g.unspent.length === inputs.length) { S.swaps = S.swaps.filter((x) => x.id !== e.id); save(); return; }
+            // the swap happened but the mint won't replay it: fetch the signatures for our saved outputs
+            let back = null;
+            try { back = await restoreSavedOutputs(w, e.preview); } catch (e2) { console.warn('restore saved outputs', e2); }
+            if (!back || sum(back.send) < e.amount) { console.warn('locked send could not be recovered yet', err); return; }
+            res = back;
           }
           const keep = Array.isArray(res?.keep) ? res.keep : [], out = Array.isArray(res?.send) ? res.send : [];
           replaceProofs(e.mint, e.unit, inputs, keep);

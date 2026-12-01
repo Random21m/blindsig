@@ -1121,3 +1121,25 @@
 1120	Questa fattura non ha un importo. Chiedine una con un importo.
 1121	Impossibile salvare il portafoglio su questo dispositivo, quindi non è stato inviato nulla al mint. Libera spazio e riprova.
 1122	Impossibile raggiungere il DNS per cercare questo nome, riprova
+1123	Il provider di accesso non ha risposto in tempo
+1124	L’invio offline non supporta blocchi o scadenza
+1125	L’ora di restituzione deve essere nel futuro
+1126	Blocca per una persona o con un codice, non entrambi
+1127	Questo mint non supporta il blocco con codice
+1128	Questo ecash è stato usato nel frattempo da un altro pagamento
+1129	Il pagamento dello scambio non è riuscito
+1130	Indirizzo LNURL non valido
+1131	L’endpoint LNURL deve usare HTTPS
+1132	Endpoint della richiesta di pagamento non valido
+1133	L’endpoint della richiesta di pagamento deve usare HTTPS
+1134	Destinatario Nostr non valido nella richiesta di pagamento
+1135	npub.cash non ha restituito una richiesta di pagamento
+1136	Non è un npub
+1137	Non accettano ecash da questo mint
+1138	Nessun relay ha risposto, riprova quando sei online
+1139	La tua estensione di firma non sa cifrare (NIP-44)
+1140	Questo firmatario non può cifrare i dati del portafoglio
+1141	L’evento del portafoglio Nostr esistente non è leggibile; sincronizzazione annullata.
+1142	Impossibile decifrare l’evento del portafoglio Nostr esistente; sincronizzazione annullata per proteggere le tue chiavi.
+1143	La tua estensione di firma non è ancora pronta
+1144	Il firmatario scelto non è disponibile

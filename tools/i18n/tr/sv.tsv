@@ -1121,3 +1121,25 @@
 1120	Fakturan har inget belopp. Be om en med belopp.
 1121	Plånboken kunde inte sparas på den här enheten, så ingenting skickades till mintet. Frigör lagringsutrymme och försök igen.
 1122	Kunde inte nå DNS för att slå upp namnet, försök igen
+1123	Inloggningstjänsten svarade inte i tid
+1124	Offlineskickning kan inte använda lås eller utgångstid
+1125	Återlämningstiden måste ligga i framtiden
+1126	Lås till en person eller med en kod, inte båda
+1127	Den här minten stöder inte lås med kod
+1128	Den här ecashen användes under tiden av en annan betalning
+1129	Betalningen för bytet misslyckades
+1130	Ogiltig LNURL-adress
+1131	LNURL-adressen måste använda HTTPS
+1132	Ogiltig slutpunkt för betalningsbegäran
+1133	Slutpunkten för betalningsbegäran måste använda HTTPS
+1134	Ogiltig Nostr-mottagare i betalningsbegäran
+1135	npub.cash returnerade ingen betalningsbegäran
+1136	Det är ingen npub
+1137	De tar inte emot ecash från den här minten
+1138	Inget relä svarade, försök igen när du är online
+1139	Ditt signeringstillägg kan inte kryptera (NIP-44)
+1140	Den här signeraren kan inte kryptera plånboksdata
+1141	Den befintliga Nostr-plånboken går inte att läsa; synkroniseringen avbröts.
+1142	Det gick inte att dekryptera den befintliga Nostr-plånboken; synkroniseringen avbröts för att skydda dina nycklar.
+1143	Ditt signeringstillägg är inte redo ännu
+1144	Den valda signeraren är inte tillgänglig

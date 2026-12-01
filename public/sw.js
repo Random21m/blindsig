@@ -26,6 +26,11 @@ self.addEventListener('activate', (e) => {
   );
 });
 
+// the page asks which build is running it, so it can tell it is behind even when a deploy kept the version number
+self.addEventListener('message', (e) => {
+  if (e.data === 'build' && e.ports && e.ports[0]) e.ports[0].postMessage(VERSION);
+});
+
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;

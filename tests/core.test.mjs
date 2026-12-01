@@ -294,3 +294,18 @@ test('recoverSwaps: an unreachable mint keeps the note', async () => {
   console.warn = warn;
   assert.equal(S.swaps.length, 1);
 });
+test('recoverSwaps: a mint that refuses the replay but spent the inputs is asked for the saved outputs (NUT-09)', async () => {
+  const { OutputData } = await import('@cashu/cashu-ts');
+  reset();
+  const od = OutputData.createSingleRandomData(2, KS);
+  const sw = savedSwap('sw9'); sw.preview.sendOutputs = [OutputData.serialize(od)];
+  S.swaps = [sw]; St.setProofs(MINT, 'sat', [proof('in1', 4)]);
+  const orig = OutputData.prototype.toProof; OutputData.prototype.toProof = () => proof('lock-restored', 2);
+  const w = swapWallet({ answer: new MintOperationError(11001, 'unknown'), unspent: false });
+  w.mint = { restore: async ({ outputs }) => ({ outputs, signatures: outputs.map((o) => ({ id: KS, amount: o.amount, C_: '02' + 'ab'.repeat(32) })) }) };
+  w.keyChain = { ensureKeysetKeys: async () => {} }; w.getKeyset = () => ({ id: KS, keys: {} });
+  try { assert.equal(await C.recoverSwaps(async () => w), 1); } finally { OutputData.prototype.toProof = orig; }
+  assert.equal(S.swaps.length, 0);
+  assert.equal(S.history[0].kind, 'ecash-out'); assert.equal(S.history[0].amount, 2);
+  assert.deepEqual(St.getProofs(MINT, 'sat'), [], 'inputs are gone, nothing kept in this case');
+});

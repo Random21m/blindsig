@@ -1,7 +1,7 @@
 // blindsig service worker: caches the app shell so it opens offline.
 // Cross-origin requests (mints, relays, FX/price APIs) are never touched or cached.
 // Fonts are served from this site, so no third party sees app loads.
-const VERSION = '7af91e0feb3d';
+const VERSION = '23f819a09770';
 const PREFIX = 'blindsig-shell-';
 const CACHE = PREFIX + VERSION;
 const SHELL = ['./', './index.html', './app.js', './bip353.js', './manifest.webmanifest', './fonts/fonts.css', './icons/icon.svg', './icons/icon-192.png', './icons/apple-touch-icon.png', './icons/icon-512.png', './icons/maskable-512.png'];
@@ -24,6 +24,11 @@ self.addEventListener('activate', (e) => {
       .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && (k.startsWith(PREFIX) || /^shell-[0-9a-z]{6,12}$/.test(k))).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
+});
+
+// the page asks which build is running it, so it can tell it is behind even when a deploy kept the version number
+self.addEventListener('message', (e) => {
+  if (e.data === 'build' && e.ports && e.ports[0]) e.ports[0].postMessage(VERSION);
 });
 
 self.addEventListener('fetch', (e) => {

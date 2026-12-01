@@ -1121,3 +1121,25 @@
 1120	Bu faturada tutar yok. Tutarı olan bir fatura isteyin.
 1121	Cüzdan bu cihaza kaydedilemedi, bu yüzden mint’e hiçbir şey gönderilmedi. Biraz depolama alanı açıp tekrar deneyin.
 1122	Bu adı aramak için DNS’e ulaşılamadı, tekrar deneyin
+1123	Giriş sağlayıcısı zamanında yanıt vermedi
+1124	Çevrimdışı gönderimde kilit veya süre sınırı kullanılamaz
+1125	Geri dönüş zamanı gelecekte olmalı
+1126	Bir kişiye ya da kodla kilitleyin, ikisini birden değil
+1127	Bu mint kodla kilitlemeyi desteklemiyor
+1128	Bu ecash bu arada başka bir ödemede kullanıldı
+1129	Takas ödemesi başarısız oldu
+1130	Geçersiz LNURL adresi
+1131	LNURL uç noktası HTTPS kullanmalı
+1132	Geçersiz ödeme isteği uç noktası
+1133	Ödeme isteği uç noktası HTTPS kullanmalı
+1134	Ödeme isteğinde geçersiz Nostr alıcısı
+1135	npub.cash bir ödeme isteği döndürmedi
+1136	Bu bir npub değil
+1137	Bu mint’ten ecash kabul etmiyorlar
+1138	Hiçbir röle yanıt vermedi, çevrimiçi olunca tekrar deneyin
+1139	İmzalama eklentiniz şifreleyemiyor (NIP-44)
+1140	Bu imzalayıcı cüzdan verilerini şifreleyemiyor
+1141	Mevcut Nostr cüzdan olayı okunamıyor; eşitleme iptal edildi.
+1142	Mevcut Nostr cüzdan olayının şifresi çözülemedi; anahtarlarınızı korumak için eşitleme iptal edildi.
+1143	İmzalama eklentiniz henüz hazır değil
+1144	Seçtiğiniz imzalayıcı kullanılamıyor
