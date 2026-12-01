@@ -1119,7 +1119,7 @@
 1118	impossibile raggiungere {0}
 1119	Il pagamento non è riuscito. Non è stato pagato nulla.
 1120	Questa fattura non ha un importo. Chiedine una con un importo.
-1121	Impossibile salvare il portafoglio su questo dispositivo, quindi non è stato inviato nulla al mint. Libera spazio e riprova.
+1121	Impossibile salvare il wallet su questo dispositivo, quindi non è stato inviato nulla al mint. Libera spazio e riprova.
 1122	Impossibile raggiungere il DNS per cercare questo nome, riprova
 1123	Il provider di accesso non ha risposto in tempo
 1124	L’invio offline non supporta blocchi o scadenza
@@ -1138,9 +1138,9 @@
 1137	Non accettano ecash da questo mint
 1138	Nessun relay ha risposto, riprova quando sei online
 1139	La tua estensione di firma non sa cifrare (NIP-44)
-1140	Questo firmatario non può cifrare i dati del portafoglio
-1141	L’evento del portafoglio Nostr esistente non è leggibile; sincronizzazione annullata.
-1142	Impossibile decifrare l’evento del portafoglio Nostr esistente; sincronizzazione annullata per proteggere le tue chiavi.
+1140	Questo firmatario non può cifrare i dati del wallet
+1141	L’evento del wallet Nostr esistente non è leggibile; sincronizzazione annullata.
+1142	Impossibile decifrare l’evento del wallet Nostr esistente; sincronizzazione annullata per proteggere le tue chiavi.
 1143	La tua estensione di firma non è ancora pronta
 1144	Il firmatario scelto non è disponibile
 1145	Importo non valido

@@ -1119,13 +1119,13 @@
 1118	impossible de joindre {0}
 1119	Le paiement a échoué. Rien n’a été payé.
 1120	Cette facture n’a pas de montant. Demandez-en une avec un montant.
-1121	Impossible d’enregistrer le portefeuille sur cet appareil, donc rien n’a été envoyé au mint. Libérez de l’espace et réessayez.
+1121	Impossible d’enregistrer le portefeuille sur cet appareil, donc rien n’a été envoyé à la mint. Libérez de l’espace et réessayez.
 1122	Impossible de joindre le DNS pour chercher ce nom, réessayez
 1123	Le fournisseur de connexion n’a pas répondu à temps
 1124	L’envoi hors ligne ne peut pas utiliser de verrous ni d’expiration
 1125	L’heure de retour doit être dans le futur
 1126	Verrouillez pour une personne ou avec un code, pas les deux
-1127	Ce mint ne permet pas le verrouillage par code
+1127	Cette mint ne permet pas le verrouillage par code
 1128	Cet ecash a été utilisé entre-temps par un autre paiement
 1129	Le paiement de l’échange a échoué
 1130	Adresse LNURL invalide
@@ -1135,7 +1135,7 @@
 1134	Destinataire Nostr invalide dans la demande de paiement
 1135	npub.cash n’a pas renvoyé de demande de paiement
 1136	Ce n’est pas un npub
-1137	Ils n’acceptent pas l’ecash de ce mint
+1137	Ils n’acceptent pas l’ecash de cette mint
 1138	Aucun relais n’a répondu, réessayez une fois en ligne
 1139	Votre extension de signature ne sait pas chiffrer (NIP-44)
 1140	Ce signataire ne peut pas chiffrer les données du portefeuille

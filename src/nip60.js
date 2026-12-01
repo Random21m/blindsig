@@ -40,17 +40,15 @@ export const isOn = () => !!W.enabled;
 /* ---------------- reading ---------------- */
 async function fetchLive(sg) {
   const rs = N.relays();
-  const [tok, del, wal] = await Promise.all([
-    N.pool.querySync(rs, { kinds: [7375], authors: [sg.pubkey] }, { maxWait: 6000 }),
-    N.pool.querySync(rs, { kinds: [5], authors: [sg.pubkey] }, { maxWait: 6000 }),
-    N.pool.querySync(rs, { kinds: [17375], authors: [sg.pubkey] }, { maxWait: 6000 }),
+  const [rt, rd, rw] = await Promise.all([
+    N.queryAnswered(rs, { kinds: [7375], authors: [sg.pubkey] }),
+    N.queryAnswered(rs, { kinds: [5], authors: [sg.pubkey] }),
+    N.queryAnswered(rs, { kinds: [17375], authors: [sg.pubkey] }),
   ]);
-  // querySync gives [] both for "no events" and for "no relay answered". Treating a dead network as
-  // "no wallet event" would publish a fresh one over another app's wallet, so require a live relay.
-  if (!wal.length) {
-    const up = N.pool.listConnectionStatus ? [...N.pool.listConnectionStatus().entries()].some(([u, ok]) => ok && rs.includes(u)) : true;
-    if (!up) throw new Error('no relay answered, try again when you are online');
-  }
+  const tok = rt.events, del = rd.events, wal = rw.events;
+  // "no wallet event" is only believable if at least one relay actually answered. A dead network gives
+  // the same empty list, and publishing a fresh wallet event then would replace another app's wallet.
+  if (!wal.length && !rw.answered) throw new Error('no relay answered, try again when you are online');
   const gone = new Set();
   for (const ev of del) for (const t of ev.tags) if (t[0] === 'e' && t[1]) gone.add(t[1]);
   const seen = new Set(), live = [];

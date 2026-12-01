@@ -1119,32 +1119,32 @@
 1118	não foi possível acessar {0}
 1119	O pagamento falhou. Nada foi pago.
 1120	Esta fatura não tem valor. Peça uma com valor.
-1121	Não foi possível guardar a carteira neste dispositivo, por isso nada foi enviado ao mint. Liberte espaço e tente novamente.
-1122	Não foi possível contactar o DNS para procurar este nome, tente novamente
-1123	O fornecedor de início de sessão demorou demasiado
+1121	Não foi possível salvar a carteira neste dispositivo, então nada foi enviado ao mint. Libere espaço e tente de novo.
+1122	Não foi possível acessar o DNS para buscar este nome, tente de novo
+1123	O provedor de login demorou demais
 1124	O envio offline não permite bloqueios nem validade
-1125	A hora de devolução tem de ser no futuro
+1125	A hora de devolução precisa ser no futuro
 1126	Bloqueie para uma pessoa ou com um código, não ambos
 1127	Este mint não suporta bloqueio com código
-1128	Este ecash foi usado entretanto noutro pagamento
+1128	Este ecash foi usado nesse meio-tempo em outro pagamento
 1129	O pagamento da troca falhou
 1130	Endereço LNURL inválido
-1131	O endpoint LNURL tem de usar HTTPS
-1132	Endpoint do pedido de pagamento inválido
-1133	O endpoint do pedido de pagamento tem de usar HTTPS
-1134	Destinatário Nostr inválido no pedido de pagamento
-1135	O npub.cash não devolveu um pedido de pagamento
+1131	O endpoint LNURL precisa usar HTTPS
+1132	Endpoint da solicitação de pagamento inválido
+1133	O endpoint da solicitação de pagamento precisa usar HTTPS
+1134	Destinatário Nostr inválido na solicitação de pagamento
+1135	O npub.cash não retornou uma solicitação de pagamento
 1136	Não é um npub
 1137	Não aceitam ecash deste mint
-1138	Nenhum relay respondeu, tente novamente quando estiver online
-1139	A sua extensão de assinatura não consegue cifrar (NIP-44)
-1140	Este assinante não consegue cifrar os dados da carteira
-1141	O evento de carteira Nostr existente é ilegível; sincronização cancelada.
-1142	Não foi possível decifrar o evento de carteira Nostr existente; sincronização cancelada para proteger as suas chaves.
-1143	A sua extensão de assinatura ainda não está pronta
+1138	Nenhum relay respondeu, tente de novo quando estiver online
+1139	Sua extensão de assinatura não consegue criptografar (NIP-44)
+1140	Este assinante não consegue criptografar os dados da carteira
+1141	O evento de carteira Nostr existente está ilegível; sincronização cancelada.
+1142	Não foi possível descriptografar o evento de carteira Nostr existente; sincronização cancelada para proteger suas chaves.
+1143	Sua extensão de assinatura ainda não está pronta
 1144	O assinante escolhido não está disponível
 1145	Valor inválido
 1146	Assinante desconhecido
-1147	Limites de levantamento inválidos
+1147	Limites de saque inválidos
 1148	Limites de pagamento inválidos
-1149	A hora de bloqueio tem de ser no futuro
+1149	A hora de bloqueio precisa ser no futuro

@@ -1119,13 +1119,13 @@
 1118	{0} nicht erreichbar
 1119	Die Zahlung ist fehlgeschlagen. Es wurde nichts bezahlt.
 1120	Diese Rechnung hat keinen Betrag. Fordere eine mit Betrag an.
-1121	Die Wallet konnte auf diesem Gerät nicht gespeichert werden, deshalb wurde nichts an den Mint gesendet. Gib Speicher frei und versuche es erneut.
+1121	Die Wallet konnte auf diesem Gerät nicht gespeichert werden, deshalb wurde nichts an die Mint gesendet. Gib Speicher frei und versuche es erneut.
 1122	DNS war nicht erreichbar, um diesen Namen nachzuschlagen. Versuche es erneut
 1123	Der Anmeldedienst hat nicht rechtzeitig geantwortet
 1124	Offline-Senden geht nicht mit Sperren oder Ablaufzeit
 1125	Die Rückgabezeit muss in der Zukunft liegen
 1126	Sperre für eine Person oder mit einem Code, nicht beides
-1127	Dieser Mint unterstützt kein Sperren mit Code
+1127	Diese Mint unterstützt kein Sperren mit Code
 1128	Dieses Ecash wurde inzwischen für eine andere Zahlung verwendet
 1129	Die Tauschzahlung ist fehlgeschlagen
 1130	Ungültige LNURL-Adresse
@@ -1135,16 +1135,16 @@
 1134	Ungültiger Nostr-Empfänger in der Zahlungsanforderung
 1135	npub.cash hat keine Zahlungsanforderung geliefert
 1136	Das ist kein npub
-1137	Von diesem Mint nehmen sie kein Ecash an
+1137	Von dieser Mint nehmen sie kein Ecash an
 1138	Kein Relay hat geantwortet. Versuche es erneut, wenn du online bist
 1139	Deine Signatur-Erweiterung kann nicht verschlüsseln (NIP-44)
-1140	Dieser Signierer kann keine Wallet-Daten verschlüsseln
+1140	Dieser Signer kann keine Wallet-Daten verschlüsseln
 1141	Das vorhandene Nostr-Wallet-Ereignis ist nicht lesbar, die Synchronisierung wurde abgebrochen.
 1142	Das vorhandene Nostr-Wallet-Ereignis konnte nicht entschlüsselt werden. Die Synchronisierung wurde zum Schutz deiner Schlüssel abgebrochen.
 1143	Deine Signatur-Erweiterung ist noch nicht bereit
-1144	Der gewählte Signierer ist nicht verfügbar
+1144	Der gewählte Signer ist nicht verfügbar
 1145	Ungültiger Betrag
-1146	Unbekannter Signierer
+1146	Unbekannter Signer
 1147	Ungültige Auszahlungslimits
 1148	Ungültige Zahlungslimits
 1149	Die Sperrzeit muss in der Zukunft liegen

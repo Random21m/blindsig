@@ -376,3 +376,47 @@ test('sendEcash: refuses impossible requests before talking to the mint', async 
   await assert.rejects(C.sendEcash(2, { code: 'ABCD', lockTo: '02' + 'cd'.repeat(32) }), /not both|support locking/);
   await assert.rejects(C.sendEcash(2, { hash: 'ab'.repeat(32) }), /support locking|Pick when/);
 });
+
+/* ---- restoreMint: ecash we sent and nobody claimed yet is not added back ---- */
+test('restoreMint: skips ecash held by pending tokens and payments, adds the rest, and is safe to repeat', async () => {
+  const { getDecodedToken } = await import('@cashu/cashu-ts');
+  reset(); S.mints = []; S.active = ''; S.history = [];
+  const token = getEncodedToken({ mint: MINT, unit: 'sat', proofs: [proof('p-sent', 2)] });
+  S.history.push({ id: 'h1', kind: 'ecash-out', status: 'pending', mint: MINT, unit: 'sat', amount: 2, token, ts: Date.now() });
+  const w = {
+    getMintInfo: () => ({ cache: { nuts: {} } }), authed: true,
+    mint: { getKeySets: async () => ({ keysets: [{ id: KS, unit: 'sat', active: true, input_fee_ppk: 0 }] }) },
+    keyChain: { getKeysets: () => [{ id: KS, unit: 'sat' }], ensureKeysetKeys: async () => {} },
+    decodeToken: (t) => getDecodedToken(t, [KS]),
+    batchRestore: async () => ({ proofs: [proof('p-sent', 2), proof('p-mine', 4)], lastCounterWithSignature: 5 }),
+    groupProofsByState: async (ps) => ({ unspent: ps, pending: [], spent: [] }),
+  };
+  C._wallets.set(`${MINT}|sat|main`, Promise.resolve(w));
+  try {
+    const t1 = await C.restoreMint(MINT);
+    assert.equal(t1.sat, 4, 'only what is really ours');
+    assert.deepEqual(St.getProofs(MINT, 'sat').map((p) => p.secret), ['p-mine']);
+    assert.equal(S.history.filter((h) => h.memo === 'restored from seed').length, 1);
+    const t2 = await C.restoreMint(MINT);
+    assert.equal(t2.sat, 0, 'a second run adds nothing');
+    assert.equal(S.history.filter((h) => h.memo === 'restored from seed').length, 1);
+  } finally { C._wallets.delete(`${MINT}|sat|main`); }
+});
+
+/* ---- nostr: telling "no events" from "nobody answered" ---- */
+test('queryAnswered: counts relays that sent EOSE, and silent or unreachable relays do not count', async () => {
+  globalThis.document ??= { addEventListener() {}, hidden: false }; globalThis.window ??= globalThis;
+  const Nn = await import('../src/nostr.js');
+  const orig = Nn.pool.ensureRelay;
+  const ev = { id: 'e1', kind: 17375, pubkey: 'p', created_at: 1, tags: [], content: 'x', sig: 's' };
+  Nn.pool.ensureRelay = async (url) => {
+    if (url === 'wss://down.example') throw new Error('connection failure');
+    return { subscribe: (_f, p) => { if (url === 'wss://silent.example') return { close() {} }; setTimeout(() => { if (url === 'wss://full.example') p.onevent(ev); p.oneose(); }, 1); return { close() {} }; } };
+  };
+  try {
+    const none = await Nn.queryAnswered(['wss://down.example', 'wss://silent.example'], { kinds: [1] }, 60);
+    assert.deepEqual([none.events.length, none.answered], [0, 0]);
+    const some = await Nn.queryAnswered(['wss://down.example', 'wss://empty.example', 'wss://full.example', 'wss://full.example'], { kinds: [1] }, 60);
+    assert.deepEqual([some.events.length, some.answered], [1, 2], 'duplicates collapse, the empty relay still counts as answered');
+  } finally { Nn.pool.ensureRelay = orig; }
+});
