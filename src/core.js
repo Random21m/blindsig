@@ -2,7 +2,7 @@
 import {
   Wallet, getEncodedToken, getTokenMetadata, serializeProofs, deserializeProofs,
   getP2PKExpectedWitnessPubkeys, getPubKeyFromPrivKey, OutputData, Amount, setGlobalRequestOptions,
-  verifyMintSignatures, maybeDeriveP2BKPrivateKeys, createHTLCHash, AuthManager, OIDCAuth, isMintOperationError,
+  verifyMintSignatures, maybeDeriveP2BKPrivateKeys, serializeSwapPreview, deserializeSwapPreview, createHTLCHash, AuthManager, OIDCAuth, isMintOperationError,
 } from '@cashu/cashu-ts';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { mnemonicToSeedSync } from '@scure/bip39';
@@ -554,12 +554,34 @@ export async function sendEcash(amount, { memo, lockTo, returnAfter, offline, ke
     if (amount > before) throw new Error('insufficient balance at this mint');
     const refundAt = (lockTo || htlc) && returnAfter > 0 ? Date.now() + returnAfter : 0;
     const note = outputNote(url, unit);
-    const res = await note.run((cb) => {
-      if (offline) return w.ops.send(amount, inputProofs).offlineExactOnly(false).includeFees(false).run();
-      if (htlc) return w.ops.send(amount, inputProofs).asP2PK({ pubkey: [], hashlock: htlc.hash, ...(refundAt ? { locktime: Math.ceil(refundAt / 1000), refundKeys: [refundKey().pub] } : {}) }).includeFees(true).onCountersReserved(cb).run();
-      if (lockTo) return w.ops.send(amount, inputProofs).asP2PK({ pubkey: lockTo, ...(refundAt ? { locktime: Math.ceil(refundAt / 1000), refundKeys: [refundKey().pub] } : {}), ...(blind ? { blindKeys: true } : {}) }).includeFees(true).onCountersReserved(cb).run();
-      return w.send(amount, inputProofs, { includeFees: true, onCountersReserved: cb, ...(keysetId ? { keysetId } : {}) });
-    });
+    // Locked outputs get random secrets (not seed counters), so a lost answer could never be recovered
+    // from the seed. The prepared swap is saved first: it holds those secrets, and replaying it
+    // (NUT-19) makes the mint hand the same signatures out again (see recoverSwaps).
+    let pend = null;
+    const lockedSwap = async (cb, lock) => {
+      const preview = await lock(w.ops.send(amount, inputProofs)).includeFees(true).onCountersReserved(cb).prepare();
+      pend = { id: uid(), mint: url, unit, amount, ts: Date.now(), preview: serializeSwapPreview(preview), meta: { memo, lockTo, ...(htlc ? { htlc } : {}), ...(lockTo && blind ? { blind: true } : {}), ...(refundAt ? { refundAt: Math.ceil(refundAt / 1000) * 1000 } : {}) } };
+      (S.swaps ||= []).push(pend);
+      const mine = pend;
+      await mustSave(() => { S.swaps = S.swaps.filter((x) => x.id !== mine.id); });
+      inflightSwaps.add(pend.id);
+      return w.completeSwap(preview);
+    };
+    let res;
+    try {
+      res = await note.run((cb) => {
+        if (offline) return w.ops.send(amount, inputProofs).offlineExactOnly(false).includeFees(false).run();
+        if (htlc) return lockedSwap(cb, (b) => b.asP2PK({ pubkey: [], hashlock: htlc.hash, ...(refundAt ? { locktime: Math.ceil(refundAt / 1000), refundKeys: [refundKey().pub] } : {}) }));
+        if (lockTo) return lockedSwap(cb, (b) => b.asP2PK({ pubkey: lockTo, ...(refundAt ? { locktime: Math.ceil(refundAt / 1000), refundKeys: [refundKey().pub] } : {}), ...(blind ? { blindKeys: true } : {}) }));
+        return w.send(amount, inputProofs, { includeFees: true, onCountersReserved: cb, ...(keysetId ? { keysetId } : {}) });
+      });
+    } catch (e) {
+      // the mint said no (nothing was signed) or the swap never started: nothing to recover
+      if (pend && (isMintOperationError(e) || !inflightSwaps.has(pend.id))) { S.swaps = (S.swaps || []).filter((x) => x.id !== pend.id); save(); }
+      if (pend) inflightSwaps.delete(pend.id);
+      throw e;
+    }
+    if (pend) { S.swaps = (S.swaps || []).filter((x) => x.id !== pend.id); inflightSwaps.delete(pend.id); }
     // From here to the history entry nothing waits: the wallet is saved once, with the ecash taken
     // out and the token that now carries it both in place. (Saved in two steps, a crash in between
     // left the token's ecash in neither.)
@@ -579,6 +601,46 @@ export async function sendEcash(amount, { memo, lockTo, returnAfter, offline, ke
     await flushSave();
     return h;
   });
+}
+const inflightSwaps = new Set();
+let recoveringSwaps = false;
+// Finish locked sends whose answer never arrived. The saved swap is replayed byte for byte: a mint
+// that kept its answer (NUT-19) returns it again. If the inputs are still unspent the swap never
+// happened and the note is dropped. Otherwise it stays, to be tried again.
+export async function recoverSwaps(getWallet = walletFor) {
+  if (recoveringSwaps || !S.swaps?.length) return 0;
+  recoveringSwaps = true;
+  let n = 0;
+  try {
+    for (const e of [...S.swaps]) {
+      if (inflightSwaps.has(e.id)) continue;
+      try {
+        await withProofLock(e.mint, e.unit, async () => {
+          if (!(S.swaps || []).some((x) => x.id === e.id)) return; // finished while we waited for the lock
+          const w = await getWallet(e.mint, e.unit);
+          const preview = deserializeSwapPreview(e.preview);
+          const inputs = preview.inputs;
+          let res;
+          try { res = await w.completeSwap(preview); }
+          catch (err) {
+            if (!isMintOperationError(err)) throw err;
+            const g = await w.groupProofsByState(inputs);
+            if (g.unspent.length === inputs.length) { S.swaps = S.swaps.filter((x) => x.id !== e.id); save(); }
+            else console.warn('locked send could not be recovered yet', err);
+            return;
+          }
+          const keep = Array.isArray(res?.keep) ? res.keep : [], out = Array.isArray(res?.send) ? res.send : [];
+          replaceProofs(e.mint, e.unit, inputs, keep);
+          S.swaps = S.swaps.filter((x) => x.id !== e.id);
+          const token = getEncodedToken({ mint: e.mint, proofs: out, unit: e.unit, ...(e.meta?.memo ? { memo: e.meta.memo } : {}) }, { removeDleq: !S.settings.dleq });
+          H({ kind: 'ecash-out', amount: e.amount, unit: e.unit, fee: Math.max(0, sum(inputs) - sum(keep) - e.amount), mint: e.mint, status: 'pending', token, ...e.meta });
+          await flushSave();
+          n++;
+        });
+      } catch (err) { console.warn('recover swaps', err); }
+    }
+  } finally { recoveringSwaps = false; }
+  return n;
 }
 export async function receiveEcash(t, { code } = {}) {
   await addMint(t.mint);
@@ -1121,6 +1183,7 @@ export const currentP2pk = () => S.p2pk.find((k) => !k.used && !k.refund) || S.p
 export async function sweepSpent(onlyActive = false) {
   let removed = 0;
   // first fetch what an interrupted swap left at the mint, so the balance isn't just cut
+  await recoverSwaps().catch(() => {});
   await recoverOutputs().catch(() => {});
   for (const m of S.mints) {
     if (onlyActive && m.url !== S.active) continue;
@@ -1244,6 +1307,7 @@ export async function releasePending() {
   return n;
 }
 export async function settleAll({ invoices = true, sent = true, all = false } = {}) {
+  await recoverSwaps().catch(() => {});
   await recoverOutputs().catch(() => {});
   const twoWeeks = Date.now() - 14 * 864e5;
   const list = S.history.filter((x) => (x.status === 'pending' || x.live) && (all ? x.ts > twoWeeks : true)).slice(0, all ? 60 : 25);
