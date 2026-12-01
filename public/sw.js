@@ -4,7 +4,7 @@
 const VERSION = '__BUILD__';
 const PREFIX = 'blindsig-shell-';
 const CACHE = PREFIX + VERSION;
-const SHELL = ['./', './index.html', './app.js', './bip353.js', './manifest.webmanifest', './fonts/fonts.css', './icons/icon.svg', './icons/icon-192.png', './icons/apple-touch-icon.png'];
+const SHELL = ['./', './index.html', './app.js', './bip353.js', './manifest.webmanifest', './fonts/fonts.css', './icons/icon.svg', './icons/icon-192.png', './icons/apple-touch-icon.png', './icons/icon-512.png', './icons/maskable-512.png'];
 
 self.addEventListener('install', (e) => {
   // cache: 'reload' skips the browser's HTTP cache, so a new version never stores an older app.js
