@@ -1148,5 +1148,6 @@
 "unknown signer",
 "invalid withdrawal limits",
 "invalid payment limits",
-"lock time must be in the future"
+"lock time must be in the future",
+"Change not recovered"
 ]

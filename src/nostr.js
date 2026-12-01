@@ -233,7 +233,8 @@ async function incoming(token, req, payload) {
   try {
     let t; try { t = C.parseToken(token); } catch { return; }
     const known = !!mintOf(t.mint);
-    // unauthenticated DMs from unknown mints can't be allowed to fill the history without limit
+    // unauthenticated DMs can't be allowed to fill the history without limit, from known mints either
+    if (S.history.filter((x) => x.kind === 'ecash-in' && x.status === 'pending').length >= 100) return;
     if (!known && S.history.filter((x) => x.kind === 'ecash-in' && x.status === 'pending' && !mintOf(x.mint)).length >= 20) return;
     // Never auto-fetch mint metadata for unknown mints from unauthenticated incoming DMs (SSRF/IP-leak protection)
     const ok = known ? await fullySatisfies(req, t, token) : satisfies(req, t);

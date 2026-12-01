@@ -264,7 +264,7 @@ const swapWallet = ({ answer, unspent = true }) => ({
 });
 test('recoverSwaps: replaying a lost locked send restores the change and the token', async () => {
   reset(); S.swaps = [savedSwap()]; St.setProofs(MINT, [proof('in1', 4)], 'sat');
-  const w = swapWallet({ answer: { keep: [proof('keep1', 2)], send: [proof('lock1', 2)] } });
+  const w = swapWallet({ answer: { keep: [proof('keep1', 2)], send: [proof('lock1', 2)] }, unspent: false });
   assert.equal(await C.recoverSwaps(async () => w), 1);
   assert.equal(S.swaps.length, 0);
   assert.deepEqual(St.getProofs(MINT, 'sat').map((p) => p.secret), ['keep1']);
@@ -272,11 +272,13 @@ test('recoverSwaps: replaying a lost locked send restores the change and the tok
   assert.equal(h.kind, 'ecash-out'); assert.equal(h.status, 'pending'); assert.equal(h.amount, 2); assert.equal(h.memo, 'hi');
   assert.ok(h.token.startsWith('cashu'));
 });
-test('recoverSwaps: if the mint refuses and the inputs are unspent, the swap never happened', async () => {
+test('recoverSwaps: inputs still unspent means the swap never happened: dropped, and never carried out', async () => {
   reset(); S.swaps = [savedSwap()];
-  const w = swapWallet({ answer: new MintOperationError(11001, 'unknown'), unspent: true });
+  const w = swapWallet({ answer: { keep: [], send: [proof('x', 2)] }, unspent: true });
   assert.equal(await C.recoverSwaps(async () => w), 0);
   assert.equal(S.swaps.length, 0);
+  assert.equal(w.calls, 0, 'the swap must not be replayed: the user was told it failed');
+  assert.equal(S.history.length, 0);
 });
 test('recoverSwaps: if the mint refuses but the inputs are spent, the note stays', async () => {
   reset(); S.swaps = [savedSwap()];
@@ -290,7 +292,7 @@ test('recoverSwaps: if the mint refuses but the inputs are spent, the note stays
 test('recoverSwaps: an unreachable mint keeps the note', async () => {
   reset(); S.swaps = [savedSwap()];
   const warn = console.warn; console.warn = () => {};
-  await C.recoverSwaps(async () => swapWallet({ answer: new Error('offline') }));
+  await C.recoverSwaps(async () => swapWallet({ answer: new Error('offline'), unspent: false }));
   console.warn = warn;
   assert.equal(S.swaps.length, 1);
 });
@@ -419,4 +421,39 @@ test('queryAnswered: counts relays that sent EOSE, and silent or unreachable rel
     const some = await Nn.queryAnswered(['wss://down.example', 'wss://empty.example', 'wss://full.example', 'wss://full.example'], { kinds: [1] }, 60);
     assert.deepEqual([some.events.length, some.answered], [1, 2], 'duplicates collapse, the empty relay still counts as answered');
   } finally { Nn.pool.ensureRelay = orig; }
+});
+
+test('recoverSwaps: a saved swap older than a week that can neither be replayed nor restored is given up and reported', async () => {
+  reset(); const sw = savedSwap('old'); sw.ts = Date.now() - 8 * 864e5; S.swaps = [sw];
+  const warn = console.warn; console.warn = () => {};
+  await C.recoverSwaps(async () => swapWallet({ answer: new MintOperationError(11001, 'unknown'), unspent: false }));
+  console.warn = warn;
+  assert.equal(S.swaps.length, 0);
+  assert.equal(S.history[0].status, 'failed'); assert.match(S.history[0].memo, /could not be recovered/);
+});
+test('recoverSwaps: signatures for another amount than we asked for are ignored (NUT-09 fallback)', async () => {
+  const { OutputData } = await import('@cashu/cashu-ts');
+  reset();
+  const od = OutputData.createSingleRandomData(2, KS);
+  const sw = savedSwap('inflate'); sw.preview.sendOutputs = [OutputData.serialize(od)];
+  S.swaps = [sw];
+  const orig = OutputData.prototype.toProof; OutputData.prototype.toProof = () => proof('inflated', 2);
+  const w = swapWallet({ answer: new MintOperationError(11001, 'unknown'), unspent: false });
+  w.mint = { restore: async ({ outputs }) => ({ outputs, signatures: outputs.map((o) => ({ id: KS, amount: 64, C_: '02' + 'ab'.repeat(32) })) }) };
+  w.keyChain = { ensureKeysetKeys: async () => {} }; w.getKeyset = () => ({ id: KS, keys: {} });
+  const warn = console.warn; console.warn = () => {};
+  try { assert.equal(await C.recoverSwaps(async () => w), 0); } finally { OutputData.prototype.toProof = orig; console.warn = warn; }
+  assert.equal(S.swaps.length, 1); assert.equal(S.history.length, 0);
+});
+test('dropNotes: a removed mint takes its saved swaps with it', () => {
+  reset(); S.swaps = [savedSwap('a'), { ...savedSwap('b'), mint: 'https://other.example' }]; S.recover = [];
+  C.dropNotes(MINT);
+  assert.deepEqual(S.swaps.map((x) => x.id), ['b']);
+});
+test('settleMelt: unrecovered change is not counted as a fee', async () => {
+  reset(); const h = pendingMelt({ id: 'cl' }); S.history = [h];
+  const warn = console.warn; console.warn = () => {};
+  await C.settleMelt(h, async () => meltWallet({ quote: { state: 'PAID', change: [{ id: KS, amount: 2, C_: '02' + 'ab'.repeat(32) }] } }));
+  console.warn = warn;
+  assert.equal(h.changeLost, 2); assert.equal(h.fee, 0);
 });

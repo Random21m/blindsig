@@ -640,7 +640,9 @@ function receiveSheet(tab = 'ecash', prefill = '') {
         const sb = $('#swpbox', b); if (l.htlc && sb) sb.hidden = true;
         draw();
       }).catch(() => {});
-      C.checkSignatures(parsed).then((s) => { if (!dead && me === seq) { sig = s; draw(); } }).catch(() => {});
+      // the signature check asks the mint for its keys: only done for mints already in the wallet, so a token
+      // link alone doesn't make the wallet contact a stranger's mint a second time (the lock check above still does)
+      if (known) C.checkSignatures(parsed).then((s) => { if (!dead && me === seq) { sig = s; draw(); } }).catch(() => {});
     };
     $('#pst', b).onclick = () => pasteInto(ta);
     $('#scn', b).onclick = () => startScan((t) => { ta.value = t; ta.oninput(); });
@@ -977,7 +979,10 @@ function sendSheet(tab = 'ecash', prefill = '') {
     };
     $$('.ctc[data-id]', b).forEach((x) => (x.onclick = () => { const c = S.contacts.find((y) => y.id === x.dataset.id); if (!c) return; ln.value = c.to; ln.oninput(); later(() => pay.click()); }));
     const cta = $('#ctAll', b); if (cta) cta.onclick = () => contactsSheet(() => sendSheet('ln'));
-    if (prefill) { ln.value = prefill; ln.oninput(); later(() => pay.click()); }
+    // a link or QR that carries an address to look up (LNURL, user@domain, ₿name) must not make the wallet
+    // contact that host by itself: the person taps Continue
+    const needsLookup = (v) => /^(lnurl|keyauth)/i.test(v.trim()) || /^₿/.test(v.trim()) || /^[^\s:@]+@[^\s@]+$/.test(v.trim());
+    if (prefill) { ln.value = prefill; ln.oninput(); if (!needsLookup(prefill)) later(() => pay.click()); }
   });
 }
 // before asking the mint: an invoice with no amount or one that has already expired can't be paid
@@ -1423,11 +1428,12 @@ function giftWelcome() {
   let t; try { t = C.parseToken(pendingToken); } catch { pendingToken = null; return welcome(0); }
   sheet('You got a gift', `${isGiftMemo(t.memo) ? giftBanner(t) : '<div class="giftr"><span aria-hidden="true">🎁</span><b>Someone sent you bitcoin</b></div>'}
     <p class="big">${bigAmt(t.amount, t.unit, '+')}</p>
-    <p class="dim small center">Held by the mint ${esc(host(t.mint))}</p>
+    <p class="dim small center">Held by the mint <span data-notr>${esc(host(t.mint))}</span></p>
+    <p class="warn">Unknown mint. Receiving adds it to your wallet. Only accept ecash from mints you trust.</p>
     <p>blindsig is a private bitcoin wallet that runs in your browser. Make one in a few seconds to keep this gift. No account, no email.</p>
     <button class="btn primary wide" id="gc">Claim it</button>
     <button class="btn wide" id="gh">I already have a wallet</button>`, (b) => {
-    C.receiveFee(t).then((f) => { if (f > 0 && f < t.amount) $('.big', b).innerHTML = bigAmt(t.amount - f, t.unit, '+'); }).catch(() => {});
+    // (no fee lookup here: that would contact a stranger's mint before the person has agreed to anything)
     $('#gc', b).onclick = () => showSeed(generateMnemonic(wordlist, 128), true);
     $('#gh', b).onclick = () => welcome(SLIDES.length);
   }, { locked: true });
@@ -1590,7 +1596,7 @@ function detail(h) {
   if ((h.unit || 'sat') === 'sat' && st.fiat && !h.fx && counted(h)) fillFx([h]).then((n) => { if (n && open && shownDetail === h) detail(h); });
   const stx = { pending: 'Pending', done: 'Complete', claimed: 'Claimed', reclaimed: 'Reclaimed', returned: 'Came back: not claimed in time', expired: 'Expired', failed: 'Failed, ecash returned' }[h.status];
   sheet(`${verb} · ${via}`, `<p class="big">${bigAmt(h.amount, h.unit, h.kind.endsWith('out') ? '−' : '+')}</p>
-    ${kv([['Status', stx], h.kind === 'chain-out' && ['To', `<code>${esc(h.request)}</code>`], ['Mint', esc(host(h.mint))], ['Time', new Date(h.ts).toLocaleString(I18N.dateLocale())], h.fee && ['Fee', esc(fmt(h.fee, h.unit))], ...valueRows(h), h.memo && h.memo !== h.request && ['Memo', `<span dir="auto" data-notr>${esc(h.memo)}</span>`], h.preimage && ['Preimage', `<code>${esc(h.preimage)}</code>`], h.outpoint && ['Transaction', `<code>${esc(h.outpoint)}</code>`]])}
+    ${kv([['Status', stx], h.kind === 'chain-out' && ['To', `<code>${esc(h.request)}</code>`], ['Mint', esc(host(h.mint))], ['Time', new Date(h.ts).toLocaleString(I18N.dateLocale())], h.fee && ['Fee', esc(fmt(h.fee, h.unit))], h.changeLost && ['Change not recovered', esc(fmt(h.changeLost, h.unit))], ...valueRows(h), h.memo && h.memo !== h.request && ['Memo', `<span dir="auto" data-notr>${esc(h.memo)}</span>`], h.preimage && ['Preimage', `<code>${esc(h.preimage)}</code>`], h.outpoint && ['Transaction', `<code>${esc(h.outpoint)}</code>`]])}
     ${h.request && h.kind !== 'chain-out' ? `<details class="more"><summary>${h.method === 'bolt12' ? 'Offer' : 'Invoice'}</summary><pre class="armor sm">${esc(h.request)}</pre><button class="btn wide" id="cpi">${h.method === 'bolt12' ? 'Copy offer' : 'Copy invoice'}</button></details>` : ''}
     ${(h.kind === 'ln-out' || h.kind === 'chain-out') && h.status === 'pending' ? '<button class="btn wide" id="st">Check payment</button>' : ''}
     ${h.kind === 'ln-in' && h.status === 'expired' ? '<button class="btn wide" id="re">Check again</button>' : ''}
@@ -1660,10 +1666,10 @@ function loginSheet(url, back) {
     onClose = () => { dead = true; try { dev?.cancel(); } catch {} };
     C.loginStart(url).then((d) => {
       dev = d; if (dead) return d.cancel();
-      const link = safeUrl(d.link);
+      const link = (() => { const u = safeUrl(d.link); return u && /^https:/i.test(u) ? u : ''; })(); // a login page must be https
       const lgx = $('#lgx', b); if (!lgx) return;
       lgx.innerHTML = `<div class="addrcard"><small class="dim">Your code</small><b data-notr>${esc(d.code)}</b></div>
-        ${link ? `<a class="btn primary wide" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Open the login page</a>` : '<p class="warn">The login provider returned an invalid URL.</p>'}
+        ${link ? `<a class="btn primary wide" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Open the login page</a><p class="dim small center" data-notr>${esc(host(link))}</p>` : '<p class="warn">The login provider returned an invalid URL.</p>'}
         <p class="wait">Waiting for you to log in<span class="cur">_</span></p>
         <p class="dim small">Check that the login page shows the same code. When you’re done there, come back here.</p>`;
       return d.wait().then(() => { if (dead) return; toast('Logged in'); render(); back ? back() : closeSheet(); });
@@ -1796,6 +1802,7 @@ function moveSheet() {
     const go = $('#go', b);
     go.onclick = withBusy(go, async () => {
       const a = readAmt(b); if (!a) return nope('Enter an amount.');
+      if (!(await bigOk(a))) return;
       const { inv } = await C.moveFunds($('#to', b).value, a);
       toast(inv.status === 'done' ? `Moved ${fmt(a)}` : 'Paid. Destination mint still settling.', inv.status === 'done' ? 'ok' : 'warn');
       closeSheet();
@@ -1882,7 +1889,7 @@ const SECTIONS = {
       <h3>Backup file</h3><p class="dim">One file with everything: seed phrase, ecash, history, notes and keys, locked with a password. Use it to move to a new phone, or from Safari to the Home Screen app.</p>
       <div class="btnrow"><button class="btn" id="bkc">Create backup file</button><button class="btn" id="bkr">Restore from file</button></div>
       <h3>Export</h3><button class="btn wide" id="exp">Export all ecash as tokens</button>`, (b) => {
-      $('#bkc', b).onclick = () => backupCreateSheet();
+      $('#bkc', b).onclick = async () => { if (await L.authorize('Create a backup file')) backupCreateSheet(); };
       $('#bkr', b).onclick = () => backupRestoreSheet(false);
       $('#seed', b).onclick = async () => { if (await L.confirmPin(sheet, 'Show seed phrase', SECTIONS.backup)) showSeed(S.mnemonic, false, SECTIONS.backup); };
       $('#rst', b).onclick = () => {
@@ -1891,7 +1898,7 @@ const SECTIONS = {
         if (!S.mints.length) return toast('Add a mint first.', 'warn');
         restoreRun(S.mints.map((m) => m.url), o || undefined);
       };
-      $('#exp', b).onclick = () => exportSheet(false);
+      $('#exp', b).onclick = async () => { if (await L.authorize('Export all ecash')) exportSheet(false); };
     }, { back });
   },
   contacts() { contactsSheet(back); },
@@ -1921,7 +1928,7 @@ const SECTIONS = {
       <button class="btn wide" id="lk">Lock now</button>
       ${inDecoy() ? '' : '<button class="btn wide" id="ch">Change PIN</button><button class="btn wide danger" id="off">Turn off PIN lock</button>'}`, (b) => {
       $$('input[name=aft]', b).forEach((r) => (r.onchange = () => setLockAfter(+r.value)));
-      $$('input[name=cov]', b).forEach((r) => (r.onchange = () => { st.confirmOver = +r.value; save(); toast(+r.value ? `Big sends need your PIN: over ${fmt(+r.value, 'sat')}` : 'Big sends don’t need your PIN'); }));
+      $$('input[name=cov]', b).forEach((r) => (r.onchange = async () => { if (!(await L.authorize('Change the big-send limit'))) return SECTIONS.security(); st.confirmOver = +r.value; save(); toast(+r.value ? `Big sends need your PIN: over ${fmt(+r.value, 'sat')}` : 'Big sends don’t need your PIN'); }));
       // Face ID / Touch ID, where the phone supports it
       BIO.bioAvailable().then((ok) => {
         const row = $('#bioRow', b); if (!ok || !row || inDecoy()) return;
@@ -2044,7 +2051,7 @@ const SECTIONS = {
       <h3>Reset</h3><p class="dim small">Deletes everything on this device. Back up your seed first.</p>
       <button class="btn wide danger" id="wipe">Reset wallet data</button>`, (b) => {
       const sw = $('#sw', b); sw.onclick = withBusy(sw, async () => { const r = await C.sweepSpent(); render(); toast(r ? `Removed ${fmt(r)} of spent proofs` : 'All proofs are valid'); });
-      $('#ex', b).onclick = () => exportSheet(true);
+      $('#ex', b).onclick = async () => { if (await L.authorize('Export ecash')) exportSheet(true); };
       const tdy = () => C.tidyPlan().then((plan) => {
         const el = $('#tdy', b); if (!el) return;
         if (!plan.length) { el.innerHTML = '<p class="dim small">Nothing to tidy up.</p>'; return; }
@@ -2566,7 +2573,7 @@ $('#sumBtn').onclick = () => summarySheet();
 $('#vaultChip').onclick = () => vaultSheet();
 $('#btcPrice').onclick = () => { if (S.price[st.fiatCur]) priceChart(); };
 $('#instBtn').onclick = installHelp;
-$('#bkHow').onclick = () => backupCreateSheet();
+$('#bkHow').onclick = async () => { if (await L.authorize('Create a backup file')) backupCreateSheet(); };
 $('#riskMove').onclick = () => spreadSheet();
 $('#riskX').onclick = () => { const m = mintOf($('#riskWarn').dataset.u); if (m) { m.riskAck = bal(m.url, 'sat'); save(); } render(); };
 $('#bkWarnX').onclick = () => { st.backupNagged = Date.now(); save(); render(); };
