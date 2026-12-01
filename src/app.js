@@ -2641,6 +2641,11 @@ setTimeout(() => {
   // ecash moved in for us (the decoy's starting sats): claim it quietly
   for (const h of S.history.filter((x) => x.auto && x.kind === 'ecash-in' && x.status === 'pending' && x.token)) C.receiveEcash(C.parseToken(h.token)).then(render).catch(() => {});
 }, chan ? 350 : 0);
+// relays drop quietly while the app sleeps or the network changes: listen again when it comes back
+let hiddenAt = 0;
+const relisten = () => { if (!blocked && !L.isShowing() && S.mnemonic) N.startAll(); };
+document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenAt = Date.now(); else if (hiddenAt && Date.now() - hiddenAt > 60000) relisten(); });
+window.addEventListener('online', relisten);
 document.addEventListener('visibilitychange', () => { if (!blocked && !document.hidden && S.mints.length) { if (st.checkStartup) C.settleAll({ invoices: true, sent: st.checkSent }).then(render); C.returnDue(cameBack); } });
 
 const incoming = (location.hash.match(/token=([^&]+)/) || [])[1] || new URLSearchParams(location.search).get('token');
