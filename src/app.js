@@ -10,7 +10,7 @@ import { decode as decodeBolt11 } from 'light-bolt11-decoder';
 import { UR, UREncoder, URDecoder } from '@gandlaf21/bc-ur';
 import {
   S, save, VERSION, DEFAULT_SETTINGS, getProofs, bal, total, sum, mintOf, mintLabel, host, esc, fmt, fmtParts, unitLabel,
-  toBase, isFiatUnit, decimals, fiatOf, FIAT_CURRENCIES, KEY, wipeStore, freezeStore, storageKind, pinOn, pinInfo, setPin, clearPin, setLockAfter, flushSave,
+  toBase, isFiatUnit, decimals, fiatOf, FIAT_CURRENCIES, wipeStore, freezeStore, storageKind, pinOn, pinInfo, setPin, clearPin, setLockAfter,
   decoyOn, inDecoy, freshState, setDecoy, editDecoy, clearDecoy, isMainPin, isDecoyPin,
   encryptBackup, decryptBackup, replaceState, changedSettings, resetSettings,
 } from './store.js';
@@ -202,7 +202,7 @@ function priceChart() {
   const cur = st.fiatCur;
   sheet('Bitcoin price', `<div class="pch" data-notr>
       <div class="pcp" id="pcP">${S.price[cur] ? money(S.price[cur], cur) : '…'}</div>
-      <div class="pcc" id="pcC">&nbsp;</div>
+      <div class="pcc" id="pcC" aria-live="polite">&nbsp;</div>
     </div>
     <div class="pcw" id="pcW" tabindex="0" role="img" aria-label="Bitcoin price chart"><div class="pcmsg dim small" id="pcM">Loading…</div></div>
     <div class="pct dim small" data-notr><span id="pcT0"></span><span id="pcT1"></span></div>
@@ -211,7 +211,7 @@ function priceChart() {
     <p class="dim small center">Prices from Coinbase · live while open</p>
     <button class="btn wide" id="pcS">Price settings</button>`, (b) => {
     let pts = null, geo = null, ctrl = null, scrub = -1, dead = false;
-    const W = $('#pcW', b), P = $('#pcP', b), Cc = $('#pcC', b), M = $('#pcM', b);
+    const W = $('#pcW', b), P = $('#pcP', b), Cc = $('#pcC', b);
     const label = () => CH.RANGES.find((r) => r[1] === chartPeriod)[2];
     function head() {
       if (!pts) return;
@@ -315,7 +315,7 @@ function render() {
   $('#lockBtn').hidden = !pinOn();
   document.documentElement.dataset.motion = st.motion === false ? 'off' : 'on';
   const m = mintOf(S.active);
-  $('#mintName').textContent = m ? mintLabel(m) : 'No mint selected';
+  $('#mintName').textContent = m ? mintLabel(m) : I18N.t('No mint selected');
   $('#mintHost').textContent = m && m.nick ? host(m.url) : '';
   const units = m ? m.units || ['sat'] : ['sat'];
   const uc = $('#unitChip'); uc.textContent = unitLabel(S.unit); uc.hidden = units.length < 2; uc.disabled = units.length < 2;
@@ -754,7 +754,7 @@ async function withdrawSheet(meta) {
   const canSat = (mintOf(S.active)?.units || ['sat']).includes('sat');
   const from = new URL(meta.callback).host;
   sheet('Withdraw', `<p class="dim">${esc(from)} will pay into ${esc(mintLabel(mintOf(S.active)))}.</p>
-    ${meta.defaultDescription ? `<p dir="auto">${esc(meta.defaultDescription)}</p>` : ''}
+    ${meta.defaultDescription ? `<p dir="auto" data-notr>${esc(meta.defaultDescription)}</p>` : ''}
     ${max < 1 ? '<p class="warn">Nothing left to withdraw here.</p>' : amountField('wamt', min === max ? `${min.toLocaleString()} sat` : `${min.toLocaleString()}–${max.toLocaleString()} sat`, 'sat')}
     ${canSat ? '' : '<p class="warn">This mint has no sat balance. Pick a mint that holds sats first.</p>'}
     <button class="btn primary wide" id="wd" ${max < 1 || !canSat ? 'disabled' : ''}>Withdraw</button>`, (b) => {
@@ -783,7 +783,7 @@ function sendSheet(tab = 'ecash', prefill = '') {
         <p class="hint" id="hlcH">Whoever gets the token also needs a code, which you share another way. You can take it back any time until it’s claimed.</p>
         <input id="hhash" class="field" placeholder="Or a hash (for swaps)" autocomplete="off" autocapitalize="off" spellcheck="false" hidden>
         <div id="p2pkF">
-        ${keyContacts().length ? `<div class="cts" role="list" aria-label="Contacts">${keyContacts().map((c) => `<button type="button" role="listitem" class="ctc" data-k="${esc(c.npub)}"><b dir="auto">${esc(c.name)}</b></button>`).join('')}</div>` : ''}
+        ${keyContacts().length ? `<div class="cts" role="group" aria-label="Contacts">${keyContacts().map((c) => `<button type="button" class="ctc" data-k="${esc(c.npub)}"><b dir="auto">${esc(c.name)}</b></button>`).join('')}</div>` : ''}
         <input id="lock" class="field" placeholder="Public key or npub" autocomplete="off" autocapitalize="off" spellcheck="false">
         <p class="hint">Only the holder of the matching private key can redeem it.</p>
         <label class="chk"><input type="checkbox" id="blk" ${st.p2bk ? 'checked' : ''}> <span>Hide the key from the mint (P2BK)</span></label>
@@ -795,7 +795,7 @@ function sendSheet(tab = 'ecash', prefill = '') {
       <button class="btn wide" id="gft"><span aria-hidden="true">🎁</span> Make a gift card</button>
     </div>
     <div class="pane" data-p="ln" ${tab !== 'ln' ? 'hidden' : ''}>
-      ${S.contacts?.length ? `<div class="cts" role="list" aria-label="Contacts">${[...S.contacts].sort((p, q) => (q.last || 0) - (p.last || 0)).slice(0, 8).map((c) => `<button role="listitem" class="ctc" data-id="${esc(c.id)}"><b dir="auto">${esc(c.name)}</b></button>`).join('')}${S.contacts.length > 8 ? '<button class="ctc more" id="ctAll">All contacts</button>' : ''}</div>` : ''}
+      ${S.contacts?.length ? `<div class="cts" role="group" aria-label="Contacts">${[...S.contacts].sort((p, q) => (q.last || 0) - (p.last || 0)).slice(0, 8).map((c) => `<button class="ctc" data-id="${esc(c.id)}"><b dir="auto">${esc(c.name)}</b></button>`).join('')}${S.contacts.length > 8 ? '<button class="ctc more" id="ctAll">All contacts</button>' : ''}</div>` : ''}
       <textarea id="ln" rows="3" placeholder="Invoice, address, LNURL, offer, request or bitcoin address" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
       <div class="btnrow"><button class="btn" id="pst">Paste</button><button class="btn" id="scn">Scan</button></div>
       ${hasNfc() ? '<button class="btn wide" id="tap">Tap a payment terminal (NFC)</button>' : ''}
@@ -982,14 +982,14 @@ function sendSheet(tab = 'ecash', prefill = '') {
 function invoiceCheck(inv) {
   let d; try { d = decodeBolt11(inv); } catch { return; } // undecodable: the mint has the last word
   const sec = (n) => d.sections.find((x) => x.name === n)?.value;
-  if (sec('amount') == null) throw new Error('amount required');
+  if (sec('amount') == null) throw new Error('This invoice has no amount. Ask for one with an amount.');
   const ts = Number(sec('timestamp')), exp = Number(sec('expiry') ?? 3600);
   if (ts > 0 && (ts + exp) * 1000 < Date.now()) throw new Error('Invoice expired.');
 }
 function multinutSheet(invoice, amount) {
   const ms = S.mints.filter((m) => (m.units || []).includes(S.unit) && bal(m.url) > 0 && m.info?.nut15);
   sheet('Multinut', `<p class="dim">Split ${esc(fmt(amount))} across mints. Each mint needs extra balance for its Lightning fee reserve.</p>
-    <ul class="mn">${ms.map((m) => `<li><label class="chk"><input type="checkbox" data-u="${esc(m.url)}" checked><span class="mt"><b>${esc(mintLabel(m))}</b><small>${esc(fmt(bal(m.url)))} available</small></span></label><input class="field mnamt" data-u="${esc(m.url)}" inputmode="numeric"></li>`).join('')}</ul>
+    <ul class="mn">${ms.map((m) => `<li><label class="chk"><input type="checkbox" data-u="${esc(m.url)}" checked><span class="mt"><b>${esc(mintLabel(m))}</b><small>${esc(fmt(bal(m.url)))} available</small></span></label><input class="field mnamt" data-u="${esc(m.url)}" inputmode="numeric" aria-label="Amount from ${esc(mintLabel(m))}"></li>`).join('')}</ul>
     <p class="hint" id="mh"></p>
     <button class="btn primary wide" id="go">Pay ${esc(fmt(amount))}</button>`, (b) => {
     const boxes = $$('input[type=checkbox]', b), fields = $$('.mnamt', b);
@@ -1110,8 +1110,8 @@ function splitNew() {
   let n = 4;
   sheet('Split a bill', `${amountField('samt', 'The whole bill')}
     <label class="lbl" for="sfor">What for?</label><input id="sfor" class="field" maxlength="40" placeholder="Dinner" autocomplete="off" dir="auto">
-    <label class="lbl">Split between</label>
-    <div class="stepper"><button class="btn" id="sMinus" aria-label="Fewer people">−</button><b id="sN" aria-live="polite">4</b><button class="btn" id="sPlus" aria-label="More people">+</button><span class="dim" id="sPeople"></span></div>
+    <label class="lbl" id="sSplitL">Split between</label>
+    <div class="stepper" role="group" aria-labelledby="sSplitL"><button class="btn" id="sMinus" aria-label="Fewer people">−</button><b id="sN" aria-live="polite">4</b><button class="btn" id="sPlus" aria-label="More people">+</button><span class="dim" id="sPeople"></span></div>
     <label class="check"><input type="checkbox" id="sMe" checked> <span>I’m paying my share too</span></label>
     <label class="lbl" for="sNames">Names</label><input id="sNames" class="field" placeholder="Optional, separated by commas" autocomplete="off" dir="auto">
     <p class="okline center" id="sEach"></p>
@@ -1235,7 +1235,7 @@ function vaultNew() {
   sheet('Lock sats', `${amountField('vamt', `Available: ${esc(fmt(bal(S.active, 'sat'), 'sat'))}`)}
     <label class="lbl" for="vfor">Lock for</label>
     <select id="vfor" class="field">${VAULT_FOR.map(([d, l]) => `<option value="${d}" ${d === 30 ? 'selected' : ''}>${l}</option>`).join('')}<option value="date">Pick a date…</option></select>
-    <input id="vday" class="field" type="date" min="${minDay}" max="${maxDay}" hidden>
+    <input id="vday" aria-label="Unlock date" class="field" type="date" min="${minDay}" max="${maxDay}" hidden>
     <p class="okline small center" id="vwhen"></p>
     <label class="check"><input type="checkbox" id="vok"> <span id="vokT"></span></label>
     <p class="dim small">The mint ${esc(mintLabel(mintOf(S.active) || { url: S.active }))} holds them until then, like all your ecash. Your seed phrase can’t bring a vault back if you lose this phone, so keep a backup file.</p>
@@ -1465,7 +1465,7 @@ const cameBack = (h) => { toast(h.vault ? `${fmt(h.amount, h.unit)} from your ti
 // a private note on any transaction: kept with your history on this device (encrypted with the
 // PIN lock), never sent anywhere
 function addNote(b, h, before) {
-  const sb = $('.sb', b); if (!sb || $('#hn', b)) return;
+  const sb = $('.sb', b); if (!sb || $('#hn', b) || !h.id) return; // no history entry, nowhere to keep a note
   (before || sb).insertAdjacentHTML(before ? 'beforebegin' : 'beforeend', `<div class="note"><label class="lbl" for="hn">Note</label>
     <textarea id="hn" rows="2" maxlength="280" placeholder="Add a private note" dir="auto" autocapitalize="sentences"></textarea>
     <p class="dim small" id="hns">Only saved on this device.</p></div>`);
@@ -1669,7 +1669,8 @@ function loginSheet(url, back) {
 function mintDetails(url, back) {
   const m = mintOf(url); if (!m) return;
   const i = m.info || {};
-  const iconUrl = safeUrl(i.icon_url);
+  // only an icon served by the mint itself: any other host would learn when you opened the details
+  const iconUrl = (() => { const u = safeUrl(i.icon_url); try { return u && new URL(u).origin === new URL(url).origin ? u : ''; } catch { return ''; } })();
   const audUrl = safeUrl(st.auditorUrl);
   const balances = (m.units || ['sat']).map((u) => [esc(unitLabel(u)), esc(fmt(bal(url, u), u))]);
   sheet('Mint details', `
@@ -2275,7 +2276,7 @@ function backupCreateSheet() {
 }
 function backupRestoreSheet(onboarding) {
   sheet('Restore from backup file', `<p class="dim">Pick a blindsig backup file and enter its password.</p>
-    <input id="bf" type="file" accept=".json,application/json,text/plain" class="field">
+    <input id="bf" aria-label="Backup file" type="file" accept=".json,application/json,text/plain" class="field">
     <label class="lbl" for="bpw">Password</label><input id="bpw" class="field" type="password" autocomplete="current-password">
     <button class="btn primary wide" id="bgo">Restore</button>`, (b) => {
     const go = $('#bgo', b);
@@ -2367,6 +2368,7 @@ function newSeedSheet() {
         const g = $('#go2', b2);
         g.onclick = withBusy(g, async () => {
           const lg = $('#lg', b2); lg.hidden = false;
+          locked = true; // from here on there is no way back until it has finished
           C.setSeed(m);
           try { await C.rekeyAll((s) => (lg.textContent += '> ' + s + '\n')); }
           catch (e) {
@@ -2379,13 +2381,13 @@ function newSeedSheet() {
           lg.textContent += '> done\n'; toast('New seed is active'); render();
           locked = false; later(() => { g.textContent = 'Close'; g.onclick = () => closeSheet(); });
         });
-      }, { locked: true });
+      }, { back: newSeedSheet });
     };
   }, { back: SECTIONS.advanced });
 }
 function wipeSheet() {
   sheet('Reset wallet', `<p class="warn">Deletes your seed, mints and all ecash on this device. Without your seed phrase the funds are gone.</p>
-    <p>Type “reset” to confirm.</p><input id="cf" class="field" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <p>Type “reset” to confirm.</p><input id="cf" class="field" aria-label="Type reset to confirm" autocomplete="off" autocapitalize="off" spellcheck="false">
     <button class="btn wide danger" id="go" disabled>Reset everything</button>`, (b) => {
     $('#cf', b).oninput = (e) => ($('#go', b).disabled = e.target.value.trim().toLowerCase() !== 'reset');
     $('#go', b).onclick = async () => { N.stopAll(); await wipeStore(); location.replace(location.pathname); };
