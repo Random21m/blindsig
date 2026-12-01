@@ -84,7 +84,7 @@
   <tr>
     <td align="center"><img src="assets/screens/lock.png" width="250" alt="PIN lock screen"><br><sub><b>PIN lock</b>: asked when the app opens</sub></td>
     <td align="center"><img src="assets/screens/pin-settings.png" width="250" alt="PIN lock settings"><br><sub><b>PIN settings</b>: when to ask again, change or turn off</sub></td>
-    <td align="center"><img src="assets/screens/appearance.png" width="250" alt="Appearance settings"><br><sub><b>Appearance</b>: four themes, sound, vibration and motion</sub></td>
+    <td align="center"><img src="assets/screens/appearance.png" width="250" alt="Appearance settings"><br><sub><b>Appearance</b>: five themes, sound, vibration and motion</sub></td>
   </tr>
   <tr>
     <td align="center"><img src="assets/screens/note.png" width="250" alt="A private note on a transaction"><br><sub><b>Notes</b>: a private note on any transaction</sub></td>
