@@ -482,11 +482,11 @@ export async function tokenLockInfo(t) {
 }
 const privkeys = () => S.p2pk.map((k) => k.priv);
 
-// codes for hash-locked ecash (HTLC, NUT-14): 12 characters (60 bits) that are easy to read out.
+// codes for hash-locked ecash (HTLC, NUT-14): 20 characters (100 bits) that are easy to read out. (Codes of 12 characters made by older versions still work.)
 // The lock's preimage is derived from the code; a 64-hex preimage is accepted as-is (other wallets,
 // atomic swaps).
 const CODE_ABC = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-export const newHtlcCode = () => Array.from(randomBytes(12), (x) => CODE_ABC[x & 31]).join('').match(/.{4}/g).join('-');
+export const newHtlcCode = () => Array.from(randomBytes(20), (x) => CODE_ABC[x & 31]).join('').match(/.{4}/g).join('-');
 const normCode = (s) => s.toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
 export function htlcPreimage(input) {
   const s = String(input || '').trim();
@@ -1271,7 +1271,17 @@ export async function restoreMint(url, mnemonic = S.mnemonic, log = () => {}) {
     // count only ecash this wallet didn't already hold (running a restore twice, or after loading a
     // backup file, mustn't add the same money to the history again)
     const held = new Set(getProofs(url, unit).map((p) => p.secret));
+    // ecash this wallet sent that nobody has claimed yet (a token, or a payment in flight) is found
+    // again by the scan, but it is not ours to add back: spending it would break what was sent
+    if (!foreign) {
+      for (const h of S.history) {
+        if (h.status !== 'pending' || h.mint !== url) continue;
+        try { if (h.token) for (const p of w.decodeToken(h.token).proofs) held.add(p.secret); } catch {}
+        try { if (h.inflight) for (const p of deserializeProofs(h.inflight)) held.add(p.secret); } catch {}
+      }
+    }
     const fresh = mine.filter((p) => !held.has(p.secret));
+    mine = fresh;
     addProofs(url, mine, unit);
     const amt = sum(fresh);
     if (amt) { H({ kind: 'ecash-in', amount: amt, unit, mint: url, status: 'done', memo: 'restored from seed' }); log(`found ${fmt(amt, unit)}`); }

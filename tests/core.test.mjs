@@ -245,7 +245,7 @@ test('parseBitcoin', () => {
 });
 
 test('htlc codes and pubkeys', () => {
-  assert.match(C.newHtlcCode(), /^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/);
+  assert.match(C.newHtlcCode(), /^[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){4}$/);
   assert.equal(C.htlcPreimage('abcd-efgh-ijkl'), C.htlcPreimage(' ABCDEFGH1JK1 '));
   assert.equal(C.htlcPreimage('AB'.repeat(32)), 'ab'.repeat(32));
   assert.equal(C.parsePubkey('AB'.repeat(32)), '02' + 'ab'.repeat(32));
