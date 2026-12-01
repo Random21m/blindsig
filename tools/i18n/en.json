@@ -1150,5 +1150,9 @@
 "invalid payment limits",
 "lock time must be in the future",
 "Change not recovered",
-"Some payments are still being settled with the mint. Try again in a few minutes."
+"Some payments are still being settled with the mint. Try again in a few minutes.",
+"Code too large",
+"not every relay answered, try again when you are online",
+"the signer was changed, try again",
+"locked send could not be recovered"
 ]

@@ -1150,3 +1150,7 @@
 1149	La hora de bloqueo debe ser futura
 1150	Cambio no recuperado
 1151	Algunos pagos aún se están procesando con el mint. Inténtalo de nuevo en unos minutos.
+1152	Código demasiado grande
+1153	No todos los relays respondieron, inténtalo de nuevo cuando tengas conexión
+1154	Se cambió el firmante, inténtalo de nuevo
+1155	No se pudo recuperar el envío bloqueado

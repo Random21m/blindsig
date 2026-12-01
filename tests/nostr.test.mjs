@@ -47,3 +47,12 @@ test('npcSync: a stopped tab does not claim payments', async () => {
   try { N.stopAll(); assert.equal(await N.npcSync(), 0); } finally { globalThis.fetch = f; S.npc.enabled = false; }
   assert.equal(called, false);
 });
+
+test('nutzaps: a flood of events is worked off a few at a time and the queue is bounded', async () => {
+  S.nutzap ??= {}; 
+  const ev = (i) => ({ id: 'flood' + i, kind: 9321, pubkey: 'p', created_at: 1, tags: [], content: '', sig: 's' }); // no proofs: each is dropped at once
+  for (let i = 0; i < 500; i++) N.queueNutzap(ev(i));
+  assert.ok(N._nutzapLoad().queued <= 200, 'the queue never grows past its limit');
+  for (let i = 0; i < 50 && (N._nutzapLoad().active || N._nutzapLoad().queued); i++) await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(N._nutzapLoad(), { active: 0, queued: 0 });
+});

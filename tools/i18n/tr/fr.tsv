@@ -1150,3 +1150,7 @@
 1149	L’heure de verrouillage doit être dans le futur
 1150	Monnaie non récupérée
 1151	Certains paiements sont encore en cours de traitement avec la mint. Réessayez dans quelques minutes.
+1152	Code trop volumineux
+1153	Tous les relais n’ont pas répondu, réessayez une fois en ligne
+1154	Le signataire a changé, réessayez
+1155	L’envoi verrouillé n’a pas pu être récupéré
