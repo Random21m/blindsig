@@ -62,8 +62,15 @@ function niceErr(e) {
 function withBusy(btn, fn) {
   return async (...a) => {
     if (btn.disabled) return;
-    const html = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spin"></span>';
-    try { await fn(...a); } catch (e) { console.error(e); toast(niceErr(e), 'err'); FX.fail(btn); } finally { if (btn.isConnected) { btn.disabled = false; btn.innerHTML = html; } }
+    // keep the button's name for screen readers while the spinner replaces its text
+    const html = btn.innerHTML, label = btn.getAttribute('aria-label'), name = label || btn.textContent.trim();
+    btn.disabled = true; btn.setAttribute('aria-busy', 'true'); if (name) btn.setAttribute('aria-label', name); btn.innerHTML = '<span class="spin"></span>';
+    try { await fn(...a); } catch (e) { console.error(e); toast(niceErr(e), 'err'); FX.fail(btn); } finally {
+      if (btn.isConnected) {
+        btn.disabled = false; btn.innerHTML = html; btn.removeAttribute('aria-busy');
+        if (label === null) btn.removeAttribute('aria-label'); else btn.setAttribute('aria-label', label);
+      }
+    }
   };
 }
 const later = (f) => setTimeout(f, 0);
@@ -111,7 +118,7 @@ function amountField(id, hint, unit = S.unit) {
   const p = fmtParts(0, unit);
   return `<div class="amtwrap"><label class="amt"><span class="amt-pre">${esc(p.pre)}</span><input id="${id}" data-unit="${esc(unit)}" ${st.keypad ? 'inputmode="none" readonly' : `inputmode="${decimals(unit) > 0 ? 'decimal' : 'numeric'}"`} placeholder="0" autocomplete="off" aria-label="Amount"><span class="amt-post">${esc(p.post)}</span></label>
     <p class="hint" data-hint="${id}">${hint}</p>
-    ${st.keypad ? `<div class="kp" data-for="${id}">${['1', '2', '3', '4', '5', '6', '7', '8', '9', decimals(unit) > 0 ? '.' : '', '0', '⌫'].map((k) => (k ? `<button type="button" data-k="${k}">${k}</button>` : '<span></span>')).join('')}</div>` : ''}</div>`;
+    ${st.keypad ? `<div class="kp" data-for="${id}">${['1', '2', '3', '4', '5', '6', '7', '8', '9', decimals(unit) > 0 ? '.' : '', '0', '⌫'].map((k) => (k ? `<button type="button" data-k="${k}"${k === '⌫' ? ' aria-label="Backspace"' : ''}>${k}</button>` : '<span></span>')).join('')}</div>` : ''}</div>`;
 }
 function bindKeypads(b) {
   $$('.kp', b).forEach((kp) => {
@@ -652,10 +659,11 @@ function receiveSheet(tab = 'ecash', prefill = '') {
     };
     rcv.onclick = withBusy(rcv, async () => {
       const hc = $('#hcode', b);
+      if (!parsed) return;
       if (!hc.hidden && !hc.value.trim()) return nope('Enter the code.');
       done(await C.receiveEcash(parsed, hc.hidden ? {} : { code: hc.value }), 'Received');
     });
-    swp.onclick = withBusy(swp, async () => done(await C.swapIncoming(parsed, $('#swto', b).value), 'Swapped in'));
+    swp.onclick = withBusy(swp, async () => parsed && done(await C.swapIncoming(parsed, $('#swto', b).value), 'Swapped in'));
     $('#later', b).onclick = () => {
       if (S.history.some((h) => h.kind === 'ecash-in' && h.token === parsed.str)) return toast('Ecash already in history', 'warn');
       C.H({ kind: 'ecash-in', amount: parsed.amount, unit: parsed.unit, mint: parsed.mint, status: 'pending', token: parsed.str, memo: parsed.memo || 'receive later' });
@@ -826,7 +834,7 @@ function sendSheet(tab = 'ecash', prefill = '') {
       let h;
       const blind = !!(lockTo && $('#blk', b).checked);
       try { h = await C.sendEcash(a, { memo: $('#memo', b).value.trim() || undefined, lockTo, returnAfter: returnAfter > 0 ? returnAfter : undefined, offline, blind, code, hash }); }
-      catch (e) { if (offline) throw new Error('No exact match for offline sending. Turn off offline mode or pick another amount.'); throw e; }
+      catch (e) { if (offline && /no exact match/i.test(e?.message || '')) throw new Error('No exact match for offline sending. Turn off offline mode or pick another amount.'); throw e; }
       render(); tokenView(h); C.watchSent(sentClaimed);
       FX.play('sent'); FX.buzz('sent'); // money leaving: the send sound, no confetti
     });
@@ -1280,20 +1288,21 @@ function vaultNew() {
 /* ================= cards: gift cards and the tip jar ================= */
 // share, save, copy link and print for a card picture. get() returns the current { blob, url }
 function cardTools(b, get, { name, text, link }) {
+  const val = (v) => (typeof v === 'function' ? v() : v); // text and link may be getters, so they follow edits
   const file = () => new File([get().blob], name, { type: 'image/png' });
   const canFiles = () => get().blob && typeof File === 'function' && navigator.canShare?.({ files: [file()] });
   const download = () => { const a = document.createElement('a'); a.href = get().url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); };
   $('#gSh', b).onclick = async () => {
     if (!get().blob) return;
     try {
-      if (canFiles()) await navigator.share({ files: [file()], text });
-      else if (navigator.share) await navigator.share({ text });
-      else return copy(link, 'Link copied');
-    } catch (e) { if (e?.name !== 'AbortError') copy(link, 'Link copied'); }
+      if (canFiles()) await navigator.share({ files: [file()], text: val(text) });
+      else if (navigator.share) await navigator.share({ text: val(text) });
+      else return copy(val(link), 'Link copied');
+    } catch (e) { if (e?.name !== 'AbortError') copy(val(link), 'Link copied'); }
   };
   // phones: the share sheet has "Save Image"; computers: a normal download
   $('#gSv', b).onclick = async () => { if (!get().blob) return; if (canFiles()) { try { await navigator.share({ files: [file()] }); } catch (e) { if (e?.name !== 'AbortError') download(); } } else download(); };
-  const cl = $('#gCl', b); if (cl) cl.onclick = () => copy(link, 'Link copied');
+  const cl = $('#gCl', b); if (cl) cl.onclick = () => copy(val(link), 'Link copied');
   const pr = $('#gPr', b); if (pr) pr.onclick = () => {
     const url = get().url; if (!url) return;
     const area = document.createElement('div'); area.id = 'printArea'; area.innerHTML = `<img src="${url}" alt="">`;
@@ -1345,7 +1354,7 @@ function tipSheet() {
     const tjs = $('#tjs', b); if (tjs) tjs.onclick = () => SECTIONS.lnaddr();
     paint();
     onClose = () => { dead = true; clearTimeout(timer); if (url) { const u = url; url = ''; setTimeout(() => URL.revokeObjectURL(u), 1000); } };
-    cardTools(b, () => ({ blob, url }), { name: 'blindsig-tip-jar.png', text: `⚡ ${t.address}`, link: '' });
+    cardTools(b, () => ({ blob, url }), { name: 'blindsig-tip-jar.png', text: () => `⚡ ${t.address}`, link: () => t.address });
     $('#gCl', b).onclick = () => copy(A.value.trim(), 'Address copied');
     const gn = $('#gNfc', b); if (gn) gn.onclick = withBusy(gn, async () => { if (!ok()) return nope('Add your Lightning address'); await nfcWriteUrl('lightning:' + A.value.trim().toLowerCase()); });
   });
