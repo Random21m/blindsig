@@ -1117,5 +1117,9 @@
 "The swap payment is still going through. It settles by itself; check your history in a while.",
 "{0} sent an invoice for a different amount than you entered. Nothing was paid.",
 "Your ecash is safe. Tap “Switch to new seed” again when your mints can be reached, so all of it moves onto the new seed.",
-"could not reach {0}"
+"could not reach {0}",
+"The payment failed. Nothing was paid.",
+"This invoice has no amount. Ask for one with an amount.",
+"Could not save the wallet on this device, so nothing was sent to the mint. Free up some storage and try again.",
+"couldn’t reach DNS to look up this name, try again"
 ]

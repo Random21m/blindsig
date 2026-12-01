@@ -1117,3 +1117,7 @@
 1116	{0} skickade en faktura på ett annat belopp än du angav. Inget betalades.
 1117	Din ecash är säker. Tryck på ”Byt till ny seed” igen när dina mints går att nå, så flyttas allt till den nya seeden.
 1118	kunde inte nå {0}
+1119	Betalningen misslyckades. Inget har betalats.
+1120	Fakturan har inget belopp. Be om en med belopp.
+1121	Plånboken kunde inte sparas på den här enheten, så ingenting skickades till mintet. Frigör lagringsutrymme och försök igen.
+1122	Kunde inte nå DNS för att slå upp namnet, försök igen

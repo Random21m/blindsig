@@ -38,6 +38,7 @@ test('normUrl', () => {
 test('toBase and fmt', () => {
   assert.equal(St.toBase('1,234', 'sat'), 1234);
   assert.equal(St.toBase('12.50', 'usd'), 1250);
+  assert.equal(St.toBase('12,50', 'usd'), 1250); // comma-decimal keyboards
   assert.equal(St.toBase('-5', 'sat'), 5);
   assert.equal(St.toBase('abc', 'sat'), 0);
   assert.equal(St.fmt(1250, 'usd'), '$12.50');

@@ -2,7 +2,7 @@
 import {
   Wallet, getEncodedToken, getTokenMetadata, serializeProofs, deserializeProofs,
   getP2PKExpectedWitnessPubkeys, getPubKeyFromPrivKey, OutputData, Amount, setGlobalRequestOptions,
-  verifyMintSignatures, maybeDeriveP2BKPrivateKeys, createHTLCHash, AuthManager, OIDCAuth, isMintOperationError,
+  verifyMintSignatures, maybeDeriveP2BKPrivateKeys, serializeSwapPreview, deserializeSwapPreview, createHTLCHash, AuthManager, OIDCAuth, isMintOperationError,
 } from '@cashu/cashu-ts';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { mnemonicToSeedSync } from '@scure/bip39';
@@ -455,7 +455,7 @@ export function decodeEmoji(text) {
 export const hasEmojiToken = (t) => /[\uFE00-\uFE0F]|\uDB40[\uDD00-\uDDEF]/.test(t);
 export function parseToken(str) {
   if (hasEmojiToken(str)) { const d = decodeEmoji(str); if (/^cashu/i.test(d)) str = d; }
-  str = str.trim().replace(/^web\+cashu:\/\//i, '').replace(/^cashu:\/\//i, '').replace(/^cashu:/i, '');
+  str = str.trim().replace(/^web\+cashu:(\/\/)?/i, '').replace(/^cashu:\/\//i, '').replace(/^cashu:/i, '');
   const meta = getTokenMetadata(str);
   return { str, mint: normUrl(meta.mint), unit: meta.unit || 'sat', amount: meta.amount.toNumber(), memo: meta.memo };
 }
@@ -482,11 +482,11 @@ export async function tokenLockInfo(t) {
 }
 const privkeys = () => S.p2pk.map((k) => k.priv);
 
-// codes for hash-locked ecash (HTLC, NUT-14): 12 characters (60 bits) that are easy to read out.
+// codes for hash-locked ecash (HTLC, NUT-14): 20 characters (100 bits) that are easy to read out. (Codes of 12 characters made by older versions still work.)
 // The lock's preimage is derived from the code; a 64-hex preimage is accepted as-is (other wallets,
 // atomic swaps).
 const CODE_ABC = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-export const newHtlcCode = () => Array.from(randomBytes(12), (x) => CODE_ABC[x & 31]).join('').match(/.{4}/g).join('-');
+export const newHtlcCode = () => Array.from(randomBytes(20), (x) => CODE_ABC[x & 31]).join('').match(/.{4}/g).join('-');
 const normCode = (s) => s.toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
 export function htlcPreimage(input) {
   const s = String(input || '').trim();
@@ -554,12 +554,34 @@ export async function sendEcash(amount, { memo, lockTo, returnAfter, offline, ke
     if (amount > before) throw new Error('insufficient balance at this mint');
     const refundAt = (lockTo || htlc) && returnAfter > 0 ? Date.now() + returnAfter : 0;
     const note = outputNote(url, unit);
-    const res = await note.run((cb) => {
-      if (offline) return w.ops.send(amount, inputProofs).offlineExactOnly(false).includeFees(false).run();
-      if (htlc) return w.ops.send(amount, inputProofs).asP2PK({ pubkey: [], hashlock: htlc.hash, ...(refundAt ? { locktime: Math.ceil(refundAt / 1000), refundKeys: [refundKey().pub] } : {}) }).includeFees(true).onCountersReserved(cb).run();
-      if (lockTo) return w.ops.send(amount, inputProofs).asP2PK({ pubkey: lockTo, ...(refundAt ? { locktime: Math.ceil(refundAt / 1000), refundKeys: [refundKey().pub] } : {}), ...(blind ? { blindKeys: true } : {}) }).includeFees(true).onCountersReserved(cb).run();
-      return w.send(amount, inputProofs, { includeFees: true, onCountersReserved: cb, ...(keysetId ? { keysetId } : {}) });
-    });
+    // Locked outputs get random secrets (not seed counters), so a lost answer could never be recovered
+    // from the seed. The prepared swap is saved first: it holds those secrets, and replaying it
+    // (NUT-19) makes the mint hand the same signatures out again (see recoverSwaps).
+    let pend = null;
+    const lockedSwap = async (cb, lock) => {
+      const preview = await lock(w.ops.send(amount, inputProofs)).includeFees(true).onCountersReserved(cb).prepare();
+      pend = { id: uid(), mint: url, unit, amount, ts: Date.now(), preview: serializeSwapPreview(preview), meta: { memo, lockTo, ...(htlc ? { htlc } : {}), ...(lockTo && blind ? { blind: true } : {}), ...(refundAt ? { refundAt: Math.ceil(refundAt / 1000) * 1000 } : {}) } };
+      (S.swaps ||= []).push(pend);
+      const mine = pend;
+      await mustSave(() => { S.swaps = S.swaps.filter((x) => x.id !== mine.id); });
+      inflightSwaps.add(pend.id);
+      return w.completeSwap(preview);
+    };
+    let res;
+    try {
+      res = await note.run((cb) => {
+        if (offline) return w.ops.send(amount, inputProofs).offlineExactOnly(false).includeFees(false).run();
+        if (htlc) return lockedSwap(cb, (b) => b.asP2PK({ pubkey: [], hashlock: htlc.hash, ...(refundAt ? { locktime: Math.ceil(refundAt / 1000), refundKeys: [refundKey().pub] } : {}) }));
+        if (lockTo) return lockedSwap(cb, (b) => b.asP2PK({ pubkey: lockTo, ...(refundAt ? { locktime: Math.ceil(refundAt / 1000), refundKeys: [refundKey().pub] } : {}), ...(blind ? { blindKeys: true } : {}) }));
+        return w.send(amount, inputProofs, { includeFees: true, onCountersReserved: cb, ...(keysetId ? { keysetId } : {}) });
+      });
+    } catch (e) {
+      // the mint said no (nothing was signed) or the swap never started: nothing to recover
+      if (pend && (isMintOperationError(e) || !inflightSwaps.has(pend.id))) { S.swaps = (S.swaps || []).filter((x) => x.id !== pend.id); save(); }
+      if (pend) inflightSwaps.delete(pend.id);
+      throw e;
+    }
+    if (pend) { S.swaps = (S.swaps || []).filter((x) => x.id !== pend.id); inflightSwaps.delete(pend.id); }
     // From here to the history entry nothing waits: the wallet is saved once, with the ecash taken
     // out and the token that now carries it both in place. (Saved in two steps, a crash in between
     // left the token's ecash in neither.)
@@ -579,6 +601,46 @@ export async function sendEcash(amount, { memo, lockTo, returnAfter, offline, ke
     await flushSave();
     return h;
   });
+}
+const inflightSwaps = new Set();
+let recoveringSwaps = false;
+// Finish locked sends whose answer never arrived. The saved swap is replayed byte for byte: a mint
+// that kept its answer (NUT-19) returns it again. If the inputs are still unspent the swap never
+// happened and the note is dropped. Otherwise it stays, to be tried again.
+export async function recoverSwaps(getWallet = walletFor) {
+  if (recoveringSwaps || !S.swaps?.length) return 0;
+  recoveringSwaps = true;
+  let n = 0;
+  try {
+    for (const e of [...S.swaps]) {
+      if (inflightSwaps.has(e.id)) continue;
+      try {
+        await withProofLock(e.mint, e.unit, async () => {
+          if (!(S.swaps || []).some((x) => x.id === e.id)) return; // finished while we waited for the lock
+          const w = await getWallet(e.mint, e.unit);
+          const preview = deserializeSwapPreview(e.preview);
+          const inputs = preview.inputs;
+          let res;
+          try { res = await w.completeSwap(preview); }
+          catch (err) {
+            if (!isMintOperationError(err)) throw err;
+            const g = await w.groupProofsByState(inputs);
+            if (g.unspent.length === inputs.length) { S.swaps = S.swaps.filter((x) => x.id !== e.id); save(); }
+            else console.warn('locked send could not be recovered yet', err);
+            return;
+          }
+          const keep = Array.isArray(res?.keep) ? res.keep : [], out = Array.isArray(res?.send) ? res.send : [];
+          replaceProofs(e.mint, e.unit, inputs, keep);
+          S.swaps = S.swaps.filter((x) => x.id !== e.id);
+          const token = getEncodedToken({ mint: e.mint, proofs: out, unit: e.unit, ...(e.meta?.memo ? { memo: e.meta.memo } : {}) }, { removeDleq: !S.settings.dleq });
+          H({ kind: 'ecash-out', amount: e.amount, unit: e.unit, fee: Math.max(0, sum(inputs) - sum(keep) - e.amount), mint: e.mint, status: 'pending', token, ...e.meta });
+          await flushSave();
+          n++;
+        });
+      } catch (err) { console.warn('recover swaps', err); }
+    }
+  } finally { recoveringSwaps = false; }
+  return n;
 }
 export async function receiveEcash(t, { code } = {}) {
   await addMint(t.mint);
@@ -947,7 +1009,8 @@ export async function payInvoice(q, memo, url = S.active, unit = S.unit, method 
       // async and on-chain melts only hand out change once the quote is paid
       const preview = await w.prepareMelt(method, q, send);
       h.changeOut = preview.outputData.map((o) => OutputData.serialize(o));
-      await flushSave(true);
+      // if the change outputs can't be saved, don't let the mint see the melt: the change could never be recovered
+      if (!(await flushSave(true))) throw new Error('Could not save the wallet on this device, so nothing was sent to the mint. Free up some storage and try again.');
       res = await w.completeMelt(preview, undefined, method === 'onchain' ? { extraPayload: { fee_index: feeIndex ?? q.fee_options[0].fee_index } } : undefined);
     } finally { busy.delete(h.id); }
     if (res.quote.state === 'PAID' || (method === 'onchain' && res.quote.outpoint)) {
@@ -1120,6 +1183,7 @@ export const currentP2pk = () => S.p2pk.find((k) => !k.used && !k.refund) || S.p
 export async function sweepSpent(onlyActive = false) {
   let removed = 0;
   // first fetch what an interrupted swap left at the mint, so the balance isn't just cut
+  await recoverSwaps().catch(() => {});
   await recoverOutputs().catch(() => {});
   for (const m of S.mints) {
     if (onlyActive && m.url !== S.active) continue;
@@ -1207,7 +1271,17 @@ export async function restoreMint(url, mnemonic = S.mnemonic, log = () => {}) {
     // count only ecash this wallet didn't already hold (running a restore twice, or after loading a
     // backup file, mustn't add the same money to the history again)
     const held = new Set(getProofs(url, unit).map((p) => p.secret));
+    // ecash this wallet sent that nobody has claimed yet (a token, or a payment in flight) is found
+    // again by the scan, but it is not ours to add back: spending it would break what was sent
+    if (!foreign) {
+      for (const h of S.history) {
+        if (h.status !== 'pending' || h.mint !== url) continue;
+        try { if (h.token) for (const p of w.decodeToken(h.token).proofs) held.add(p.secret); } catch {}
+        try { if (h.inflight) for (const p of deserializeProofs(h.inflight)) held.add(p.secret); } catch {}
+      }
+    }
     const fresh = mine.filter((p) => !held.has(p.secret));
+    mine = fresh;
     addProofs(url, mine, unit);
     const amt = sum(fresh);
     if (amt) { H({ kind: 'ecash-in', amount: amt, unit, mint: url, status: 'done', memo: 'restored from seed' }); log(`found ${fmt(amt, unit)}`); }
@@ -1243,6 +1317,7 @@ export async function releasePending() {
   return n;
 }
 export async function settleAll({ invoices = true, sent = true, all = false } = {}) {
+  await recoverSwaps().catch(() => {});
   await recoverOutputs().catch(() => {});
   const twoWeeks = Date.now() - 14 * 864e5;
   const list = S.history.filter((x) => (x.status === 'pending' || x.live) && (all ? x.ts > twoWeeks : true)).slice(0, all ? 60 : 25);

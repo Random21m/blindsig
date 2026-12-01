@@ -1117,3 +1117,7 @@
 1116	{0} envió una factura por un importe distinto del que pusiste. No se pagó nada.
 1117	Tu ecash está a salvo. Toca de nuevo «Cambiar a la semilla nueva» cuando tus mints respondan, para que todo pase a la nueva semilla.
 1118	no se pudo conectar con {0}
+1119	El pago falló. No se pagó nada.
+1120	Esta factura no tiene importe. Pide una con importe.
+1121	No se pudo guardar la cartera en este dispositivo, así que no se envió nada al mint. Libera espacio e inténtalo de nuevo.
+1122	No se pudo contactar con el DNS para buscar este nombre, inténtalo de nuevo

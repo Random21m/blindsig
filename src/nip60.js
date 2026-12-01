@@ -45,6 +45,12 @@ async function fetchLive(sg) {
     N.pool.querySync(rs, { kinds: [5], authors: [sg.pubkey] }, { maxWait: 6000 }),
     N.pool.querySync(rs, { kinds: [17375], authors: [sg.pubkey] }, { maxWait: 6000 }),
   ]);
+  // querySync gives [] both for "no events" and for "no relay answered". Treating a dead network as
+  // "no wallet event" would publish a fresh one over another app's wallet, so require a live relay.
+  if (!wal.length) {
+    const up = N.pool.listConnectionStatus ? [...N.pool.listConnectionStatus().entries()].some(([u, ok]) => ok && rs.includes(u)) : true;
+    if (!up) throw new Error('no relay answered, try again when you are online');
+  }
   const gone = new Set();
   for (const ev of del) for (const t of ev.tags) if (t[0] === 'e' && t[1]) gone.add(t[1]);
   const seen = new Set(), live = [];

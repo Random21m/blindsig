@@ -56,6 +56,7 @@ export async function resolve(input, { lookUp = dnssecLookUp, resolve: res = res
     if (r && r.status === SecurityStatus.INSECURE) throw new Error('this domain isn’t protected by DNSSEC');
     if (r && r.status === SecurityStatus.BOGUS) throw new Error('the DNS signatures for this name don’t check out');
     if (txtErr && /DNSSEC|signature|bogus/i.test(String(txtErr.message))) throw new Error('the DNS signatures for this name don’t check out');
+    if (txtErr && !r && /DNS lookup failed|fetch|network|load failed/i.test(String(txtErr.message))) throw new Error('couldn’t reach DNS to look up this name, try again');
     throw new Error('no payment instructions for this name');
   }
   throw new Error('too many redirects for this name');

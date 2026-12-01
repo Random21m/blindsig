@@ -26,7 +26,7 @@ const events = new EventTarget();
 export const on = (name, f) => events.addEventListener(name, (e) => f(e.detail));
 const emit = (name, detail) => events.dispatchEvent(new CustomEvent(name, { detail }));
 
-export const pool = new SimplePool();
+export const pool = new SimplePool({ enableReconnect: true });
 // Well-formed wss:// relays. Plain ws:// sends everything in clear text, so it is only accepted for
 // relays that never cross the public internet (localhost, .local, .onion, private LAN addresses),
 // which keeps self-hosted relays (e.g. on an Umbrel) working.
@@ -37,6 +37,13 @@ export const isRelayUrl = (r) => {
     if (!u.hostname || u.username || u.password) return false;
     return u.protocol === 'wss:' || (u.protocol === 'ws:' && LOCAL_HOST.test(u.hostname));
   } catch { return false; }
+};
+// Relays named by someone else (a payment request's nprofile, a recipient's relay list) are only
+// followed when they are ordinary public wss:// hosts, and at most 3: they must not make the wallet
+// probe localhost or the LAN, or open a swarm of connections.
+export const remoteRelays = (list) => {
+  const ok = (r) => { try { const u = new URL(String(r)); return u.protocol === 'wss:' && !!u.hostname && !u.username && !u.password && !LOCAL_HOST.test(u.hostname) && !/^(\d+\.){3}\d+$|^\[/.test(u.hostname) && u.hostname.includes('.'); } catch { return false; } };
+  return [...new Set((Array.isArray(list) ? list : []).filter(ok))].slice(0, 3);
 };
 export const relays = () => { const rs = (N.relays || []).filter(isRelayUrl); return rs.length ? rs : DEFAULT_RELAYS; };
 
@@ -66,12 +73,15 @@ export function signer() {
     } else if (N.signer === 'nip46' && N.bunker) {
       const bp = await parseBunkerInput(N.bunker.uri);
       if (!bp) throw new Error('invalid bunker URI');
-      const bs = BunkerSigner.fromBunker(hexToBytes(N.bunker.clientSk), bp, { pool });
+      const bs = BunkerSigner.fromBunker(hexToBytes(N.bunker.clientSk), bp, { pool: new SimplePool() });
       activeBunker = bs;
       await bs.connect().catch(() => {});
       const pk = await bs.getPublicKey();
       sg = { type: 'nip46', pubkey: pk, sign: (t) => bs.signEvent(t), enc: (txt) => bs.nip44Encrypt(pk, txt), dec: (ct) => bs.nip44Decrypt(pk, ct) };
     } else {
+      // never fall back to the seed key when another identity was chosen but isn't ready (e.g. the
+      // NIP-07 extension hasn't injected window.nostr yet): events would go out under the wrong key
+      if (N.signer !== 'seed') throw new Error(N.signer === 'nip07' ? 'your signing extension isn’t ready yet' : 'your chosen signer isn’t available');
       const sk = seedSk(); if (!sk) throw new Error('wallet has no seed yet');
       sg = withSelfCrypt({ type: 'seed', sk, pubkey: getPublicKey(sk), sign: async (t) => finalizeEvent(t, sk) });
     }
@@ -101,10 +111,17 @@ export async function setSigner(type, data) {
   } else if (type !== 'seed') {
     throw new Error('unknown signer');
   }
+  const prev = { signer: N.signer, nsec: N.nsec, bunker: N.bunker };
   N.signer = type;
   N.nsec = nextNsec;
   N.bunker = nextBunker;
   resetSignerCache();
+  // make sure the new signer really works before keeping it (a mistyped or offline bunker would
+  // otherwise leave every Nostr feature failing); on failure go back to what was set before
+  if (type === 'nip46') {
+    try { await signer(); }
+    catch (e) { Object.assign(N, prev); resetSignerCache(); save(); throw e; }
+  }
   save();
   emit('signer');
 }
@@ -124,7 +141,7 @@ C.setQuoteKeyProvider(() => {
 });
 
 export async function publish(ev, extra = []) {
-  const targets = [...new Set([...relays(), ...extra])];
+  const targets = [...new Set([...relays(), ...remoteRelays(extra)])];
   const res = await Promise.allSettled(pool.publish(targets, ev));
   if (!res.some((r) => r.status === 'fulfilled')) throw new Error('no relay accepted the event');
   return ev;
@@ -194,6 +211,8 @@ async function incoming(token, req, payload) {
   try {
     let t; try { t = C.parseToken(token); } catch { return; }
     const known = !!mintOf(t.mint);
+    // unauthenticated DMs from unknown mints can't be allowed to fill the history without limit
+    if (!known && S.history.filter((x) => x.kind === 'ecash-in' && x.status === 'pending' && !mintOf(x.mint)).length >= 20) return;
     // Never auto-fetch mint metadata for unknown mints from unauthenticated incoming DMs (SSRF/IP-leak protection)
     const ok = known ? await fullySatisfies(req, t, token) : satisfies(req, t);
     const h = C.H({ kind: 'ecash-in', amount: t.amount, unit: t.unit, mint: t.mint, status: 'pending', token, memo: payload?.memo || (req ? 'payment request' : 'nostr message'), prId: req?.id, ...(req && !ok ? { warn: 'short' } : {}) });
@@ -263,7 +282,7 @@ export async function payRequest(r, amount, { deliver } = {}) {
     } else {
       let d;
       try { d = nip19.decode(r.transport.target); } catch { throw new Error('invalid Nostr recipient in payment request'); }
-      if (d.type === 'nprofile') { nostrPk = d.data.pubkey; nostrRelays = (d.data.relays || []).filter((x) => /^wss:\/\//i.test(x)); }
+      if (d.type === 'nprofile') { nostrPk = d.data.pubkey; nostrRelays = remoteRelays(d.data.relays); }
       else if (d.type === 'npub') { nostrPk = d.data; }
       else throw new Error('invalid Nostr recipient in payment request');
     }
@@ -634,9 +653,10 @@ export async function discoverMints() {
   const get = (url) => { if (!map.has(url)) map.set(url, { url, reviews: [], announced: false, info: null, _at: 0 }); return map.get(url); };
   for (const ev of ann) for (const u of uTag(ev)) {
     const m = get(u); m.announced = true;
-    // Only take mint info from events whose `d` tag matches the mint pubkey or newer authoritative announcements
+    // Only take mint info from the mint itself: the event must be signed by the pubkey the mint reports
+    // in its own /v1/info (anyone can publish an event whose `d` tag is their own key)
     const dTag = (ev.tags.find((t) => t[0] === 'd') || [])[1];
-    if (dTag && dTag === ev.pubkey && ev.created_at >= m._at) {
+    if (dTag && dTag === ev.pubkey && mintOf(u)?.pubkey === ev.pubkey && ev.created_at >= m._at) {
       try { const parsed = ev.content ? JSON.parse(ev.content) : null; if (parsed && typeof parsed === 'object') { m.info = parsed; m._at = ev.created_at; } } catch {}
     }
   }
@@ -765,7 +785,7 @@ export async function startNutzaps() {
   // our mints or relays changed since we last published: publish again
   const hash = JSON.stringify([relays(), S.mints.map((m) => m.url)]);
   if (NZ.pubHash !== hash) { publishNutzapInfo(true).then(() => { NZ.pubHash = hash; save(); }).catch(() => {}); }
-  nzSub = pool.subscribeMany(relays(), { kinds: [9321], '#p': [pk], since: Math.max(0, (NZ.since || now()) - 600) }, {
+  nzSub = pool.subscribeMany(relays(), { kinds: [9321], '#p': [pk], since: Math.max(0, (NZ.since || now()) - 86400) }, {
     onevent: (ev) => { redeemNutzap(ev).catch((e) => console.error('nutzap', e)); },
   });
 }
@@ -788,7 +808,7 @@ async function redeemNutzap(ev) {
     catch { return done(); } // malformed proof payload: mark done so it doesn't error forever
     let h;
     // a network hiccup: try again next time; anything else (spent, not our key, bad proofs): give up on it
-    try { h = await C.receiveEcash(t); } catch (e) { if (!/fetch|network|timeout|offline/i.test(e.message || '')) done(); else { NZ.retryAt = Math.min(nzRetryAt(), ev.created_at); save(); } throw e; }
+    try { h = await C.receiveEcash(t); } catch (e) { if (!/fetch|network|timeout|offline|\b(429|5\d\d)\b|too many|unavailable|overload|busy|try again/i.test(e.message || '')) done(); else { NZ.retryAt = Math.min(nzRetryAt(), ev.created_at); save(); } throw e; }
     h.nutzap = { from: ev.pubkey, id: ev.id }; if (ev.content) h.memo = ev.content.slice(0, 140);
     done(); emit('nutzap', h);
   } finally { nzBusy.delete(ev.id); }
@@ -798,7 +818,7 @@ export async function nutzapInfo(target) {
   const d = nip19.decode(target.trim().replace(/^nostr:/i, ''));
   const pk = d.type === 'npub' ? d.data : d.type === 'nprofile' ? d.data.pubkey : null;
   if (!pk) throw new Error('not an npub');
-  const extra = d.type === 'nprofile' ? (d.data.relays || []).filter((x) => /^wss:\/\//i.test(x)) : [];
+  const extra = d.type === 'nprofile' ? remoteRelays(d.data.relays) : [];
   const evs = await pool.querySync([...new Set([...relays(), ...extra])], { kinds: [10019], authors: [pk] }, { maxWait: 5000 });
   const ev = evs.sort((a, b) => b.created_at - a.created_at)[0];
   const key = ev && (ev.tags.find((t) => t[0] === 'pubkey') || [])[1];

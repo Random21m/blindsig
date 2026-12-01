@@ -5,13 +5,16 @@
   "scripts": {
     "build": "node build.mjs",
     "icons": "REGEN_ICONS=1 node build.mjs",
-    "serve": "npx serve docs",
+    "serve": "npx --yes serve@14.2.4 docs",
     "test": "node --test \"tests/**/*.test.{js,mjs}\""
   },
   "dependencies": {
     "@cashu/cashu-ts": "^4.14.0",
     "@gandlaf21/bc-ur": "^1.1.12",
+    "@noble/curves": "^2.4.0",
+    "@noble/hashes": "^2.4.0",
     "@relaycorp/dnssec": "^1.12.1",
+    "@scure/base": "^2.4.0",
     "@scure/bip39": "^2.4.0",
     "buffer": "^6.0.3",
     "jsqr": "^1.4.0",

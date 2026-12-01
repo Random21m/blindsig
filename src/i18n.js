@@ -14,6 +14,8 @@ const SKIP = 'script,style,textarea,code,pre,.armor,.seed,[data-notr],#bal,#balP
 
 export function detect() {
   const n = (navigator.language || 'en').toLowerCase();
+  // the Chinese translation is Simplified: Traditional-script phones are better served in English
+  if (/^zh-(tw|hk|mo|hant)/.test(n)) return 'en';
   const hit = LANGS.find(([c]) => n === c || n.startsWith(c + '-'));
   return hit ? hit[0] : 'en';
 }
@@ -22,6 +24,8 @@ export async function setLang(code) {
   dict = {}; pats = [];
   if (lang !== 'en') {
     try { dict = await (await fetch(`i18n/${lang}.json`)).json(); } catch { dict = {}; }
+    // the language file couldn't be loaded (offline, first run): show English, with the matching lang and direction
+    if (!Object.keys(dict).length) lang = 'en';
     pats = Object.keys(dict).filter((k) => k.includes('{0}')).sort((a, b) => b.length - a.length).map((k) => {
       const parts = k.split(/\{(\d)\}/);
       let re = '^', order = [];
