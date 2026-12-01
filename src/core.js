@@ -179,6 +179,7 @@ export async function recoverOutputs(getWallet = walletFor, ensureMint = listMin
         if (unspent.length) await ensureMint(e.mint, e.unit);
         if (!there() || seedTag() !== tag) continue;
         const held = new Set(getProofs(e.mint, e.unit).map((p) => p.secret));
+        for (const s of secretsInFlight(w, e.mint)) held.add(s); // ecash already inside a pending token or melt is not ours to re-add
         const fresh = unspent.filter((p) => !held.has(p.secret));
         addProofs(e.mint, fresh, e.unit); drop();
         got += sum(fresh);
@@ -932,7 +933,7 @@ function safeLnurlUrl(raw) {
   if (!u.hostname) throw new Error('invalid LNURL address');
   // a service is a public name: never localhost, a LAN name or an address literal (those would turn a
   // hostile link into requests to the user's own network)
-  const hn = u.hostname.toLowerCase();
+  const hn = u.hostname.toLowerCase().replace(/\.+$/, ''); // 'localhost.' is still localhost
   if (!onion && (hn === 'localhost' || hn.endsWith('.local') || hn.endsWith('.localhost') || hn.endsWith('.internal') || /^[\d.]+$/.test(hn) || hn.startsWith('['))) throw new Error('invalid LNURL address');
   return u;
 }

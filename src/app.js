@@ -2414,7 +2414,7 @@ function wipeSheet() {
     <p>Type “reset” to confirm.</p><input id="cf" class="field" aria-label="Type reset to confirm" autocomplete="off" autocapitalize="off" spellcheck="false">
     <button class="btn wide danger" id="go" disabled>Reset everything</button>`, (b) => {
     $('#cf', b).oninput = (e) => ($('#go', b).disabled = e.target.value.trim().toLowerCase() !== 'reset');
-    $('#go', b).onclick = async () => { N.stopAll(); await wipeStore(); location.replace(location.pathname); };
+    $('#go', b).onclick = async () => { N.stopAll(); if (!(await wipeStore())) return toast('Couldn’t erase the wallet. Close other tabs and try again.', 'err'); location.replace(location.pathname); };
   }, { back: SECTIONS.advanced });
 }
 

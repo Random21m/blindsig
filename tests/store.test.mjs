@@ -41,6 +41,11 @@ test('toBase and fmt', () => {
   assert.equal(St.toBase('12,50', 'usd'), 1250); // comma-decimal keyboards
   assert.equal(St.toBase('-5', 'sat'), 5);
   assert.equal(St.toBase('abc', 'sat'), 0);
+  assert.equal(St.toBase('1,234.50', 'usd'), 123450); // thousands comma, decimal point
+  assert.equal(St.toBase('1.234,50', 'usd'), 123450); // thousands point, decimal comma
+  assert.equal(St.toBase('1,234', 'usd'), 123400);
+  assert.equal(St.toBase('1e3', 'sat'), 0); // not an amount
+  assert.equal(St.toBase('1.5', 'sat'), 0); // a fraction of a sat is refused, not rounded up
   assert.equal(St.fmt(1250, 'usd'), '$12.50');
   assert.equal(St.fmt(1234, 'msat'), '1,234 msat');
 });

@@ -159,7 +159,10 @@ function forgotPin(box, backTo) {
   I18N.translateTree(box);
   const c = box.querySelector('#plC'), go = box.querySelector('#plGo');
   c.oninput = () => (go.disabled = c.value.trim().toLowerCase() !== 'reset');
-  go.onclick = async () => { await wipeStore(); location.replace(location.pathname); };
+  go.onclick = async () => {
+    if (await wipeStore()) return location.replace(location.pathname);
+    if (!box.querySelector('#plErr')) { const e = document.createElement('p'); e.id = 'plErr'; e.className = 'warn'; e.setAttribute('role', 'alert'); e.textContent = 'Couldn’t erase the wallet. Close other tabs and try again.'; go.before(e); I18N.translateTree(e); }
+  };
   box.querySelector('#plBack').onclick = backTo;
   box.querySelector('#plT').focus({ preventScroll: true });
 }

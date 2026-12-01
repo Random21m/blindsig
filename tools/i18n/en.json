@@ -1156,5 +1156,6 @@
 "the signer was changed, try again",
 "locked send could not be recovered",
 "Gray",
-"Backspace"
+"Backspace",
+"Couldn’t erase the wallet. Close other tabs and try again."
 ]
