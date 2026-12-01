@@ -4,6 +4,7 @@ import { S, save, mintOf, mintLabel, host, esc, fmt, unitLabel, normUrl } from '
 import * as C from './core.js';
 import * as N from './nostr.js';
 import * as W60 from './nip60.js';
+import * as L from './lock.js';
 
 export function nostrUI(x) {
   const { $, $$, sheet, closeSheet, toast, copy, withBusy, kv, toggle, qrSvg, render, niceErr, amountField, readAmt } = x;
@@ -141,7 +142,9 @@ export function nostrUI(x) {
         box.innerHTML = `<form class="addm" id="sf"><input id="sv" class="field" ${v === 'nsec' ? 'type="password" ' : ''}placeholder="${v === 'nsec' ? 'nsec1…' : 'bunker://…'}" autocapitalize="off" autocomplete="off" spellcheck="false"><button class="btn primary">Use</button></form>`;
         $('#sf', b).onsubmit = async (e) => {
           e.preventDefault();
-          try { await N.setSigner(v, $('#sv', b).value); await N.signer(); toast('Signer updated'); nostr(); } catch (er) { toast(niceErr(er), 'err'); }
+          // a bunker can take up to a minute to answer: stop a second tap from starting another attempt
+          const go = $('#sf button', b); if (go) go.disabled = true;
+          try { await N.setSigner(v, $('#sv', b).value); await N.signer(); toast('Signer updated'); nostr(); } catch (er) { toast(niceErr(er), 'err'); if (go) go.disabled = false; }
         };
       }));
       $$('.keys button', b).forEach((x2) => (x2.onclick = () => { S.nostr.relays = N.relays().filter((r) => r !== x2.dataset.r); save(); N.startAll(); nostr(); }));
@@ -235,12 +238,12 @@ export function nostrUI(x) {
         ${kv([['Allowance left', `<b>${esc(fmt(c.allowanceLeft, 'sat'))}</b>`], ['Allowance', esc(fmt(c.allowance, 'sat'))]])}
         <form class="addm" id="al"><input id="av" class="field" inputmode="numeric" autocomplete="off" placeholder="New allowance in sats"><button class="btn">Set</button></form>
         <button class="btn wide danger" id="rv">Revoke and create new connection</button>` : ''}`, (b) => {
-      $('#t_nwc', b).onchange = (e) => { S.nwc.enabled = e.target.checked; if (S.nwc.enabled && !S.nwc.conn) N.nwcNewConnection(); save(); N.startAll(); nwc(); };
+      $('#t_nwc', b).onchange = async (e) => { const on = e.target.checked; if (on && !(await L.authorize('Allow other apps to spend'))) return nwc(); S.nwc.enabled = on; if (S.nwc.enabled && !S.nwc.conn) N.nwcNewConnection(); save(); N.startAll(); nwc(); };
       if (!(S.nwc.enabled && c)) return;
       $('#cp', b).onclick = () => copy(N.nwcString(), 'Connection copied. Treat it like a password.');
       $('#sq', b).onclick = () => qrInto($('#nq', b), N.nwcString());
-      $('#al', b).onsubmit = (e) => { e.preventDefault(); const v = parseInt($('#av', b).value, 10); if (v >= 0) { c.allowance = v; c.allowanceLeft = v; save(); nwc(); } };
-      $('#rv', b).onclick = () => { N.nwcNewConnection(c.allowance); N.startAll(); toast('New connection created. The old one stops working.'); nwc(); };
+      $('#al', b).onsubmit = async (e) => { e.preventDefault(); const v = parseInt($('#av', b).value, 10); if (v >= 0 && (v <= c.allowance || await L.authorize('Raise the spending allowance'))) { c.allowance = v; c.allowanceLeft = v; save(); nwc(); } };
+      $('#rv', b).onclick = async () => { if (!(await L.authorize('Create a new connection'))) return; N.nwcNewConnection(c.allowance); N.startAll(); toast('New connection created. The old one stops working.'); nwc(); };
     }, { back: x.settingsSheet });
   }
 

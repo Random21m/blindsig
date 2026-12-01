@@ -1148,5 +1148,7 @@
 "unknown signer",
 "invalid withdrawal limits",
 "invalid payment limits",
-"lock time must be in the future"
+"lock time must be in the future",
+"Change not recovered",
+"Some payments are still being settled with the mint. Try again in a few minutes."
 ]

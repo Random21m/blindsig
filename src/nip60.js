@@ -48,7 +48,9 @@ async function fetchLive(sg) {
   const tok = rt.events, del = rd.events, wal = rw.events;
   // "no wallet event" is only believable if at least one relay actually answered. A dead network gives
   // the same empty list, and publishing a fresh wallet event then would replace another app's wallet.
-  if (!wal.length && !rw.answered) throw new Error('no relay answered, try again when you are online');
+  // Every relay has to have answered, not just one: the wallet event may sit on a slow or auth-gated relay while
+  // a newly added one is simply empty, and a fresh event would then replace the other app's wallet everywhere.
+  if (!wal.length && rw.answered < rw.total) throw new Error('not every relay answered, try again when you are online');
   const gone = new Set();
   for (const ev of del) for (const t of ev.tags) if (t[0] === 'e' && t[1]) gone.add(t[1]);
   const seen = new Set(), live = [];
@@ -162,8 +164,14 @@ async function doSync(gen) {
         if (gen !== signerGen) return;
         const local = getProofs(url, unit), have = new Set(local.map((p) => p.secret));
         const remoteProofs = new Map();
-        for (const e of evs) for (const p of e.proofs) if (validProof(p)) remoteProofs.set(p.secret, p);
-        const foreign = [...remoteProofs.values()].filter((p) => !have.has(p.secret));
+        // Our own earlier events can list proofs we have since sent or spent: those are gone from the balance on
+        // purpose (an offline send is only published by the next push), so only other apps' events add ecash here.
+        for (const e of evs) if (!mine.includes(e.id)) for (const p of e.proofs) if (validProof(p)) remoteProofs.set(p.secret, p);
+        let foreign = [...remoteProofs.values()].filter((p) => !have.has(p.secret));
+        if (foreign.length) { // and never ecash that a pending token or payment of ours is carrying
+          const inFlight = C.secretsInFlight(await C.walletFor(url, unit), url);
+          foreign = foreign.filter((p) => !inFlight.has(p.secret));
+        }
         let hasPending = false;
         if (foreign.length || taken || others) {
           if (!mintOf(url)) await C.addMint(url);
