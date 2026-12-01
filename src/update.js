@@ -32,6 +32,15 @@ async function clearShell() {
   try { for (const k of await caches.keys()) await caches.delete(k); } catch {}
   try { await Promise.all(['./', './index.html', './app.js'].map((u) => fetch(u, { cache: 'reload' }))); } catch {}
 }
+// which build the controlling service worker is (null if it can't say: an older worker, or none)
+const swBuild = () => new Promise((res) => {
+  const c = navigator.serviceWorker?.controller;
+  if (!c) return res(null);
+  const ch = new MessageChannel();
+  const t = setTimeout(() => res(null), 1500);
+  ch.port1.onmessage = (e) => { clearTimeout(t); res(typeof e.data === 'string' ? e.data : null); };
+  try { c.postMessage('build', [ch.port2]); } catch { clearTimeout(t); res(null); }
+});
 // is the live site on a newer version than the one running here?
 async function behind() {
   // true / false, or null when the site couldn't be reached
@@ -40,7 +49,10 @@ async function behind() {
     if (!r.ok) return null;
     const j = await r.json();
     if (!j || typeof j.version !== 'string' || !j.version) return null;
-    return j.version !== VERSION;
+    if (j.version !== VERSION) return true;
+    // same version number: a redeploy still counts if the live build differs from the one running
+    const mine = await swBuild();
+    return !!(mine && typeof j.build === 'string' && j.build && mine !== j.build);
   } catch { return null; }
 }
 // a normal update shows the bar through controllerchange; if the site is newer but nothing is
