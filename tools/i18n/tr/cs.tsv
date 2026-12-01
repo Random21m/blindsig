@@ -1121,3 +1121,25 @@
 1120	Tato faktura nemá částku. Požádejte o fakturu s částkou.
 1121	Peněženku se nepodařilo uložit na tomto zařízení, takže se na mint nic neodeslalo. Uvolněte místo a zkuste to znovu.
 1122	Nepodařilo se spojit s DNS a vyhledat toto jméno, zkuste to znovu
+1123	Poskytovatel přihlášení neodpověděl včas
+1124	Odeslání offline nelze použít se zámky ani vypršením
+1125	Čas vrácení musí být v budoucnosti
+1126	Zamkněte pro osobu nebo kódem, ne obojím
+1127	Tento mint nepodporuje zamykání kódem
+1128	Toto ecash mezitím použila jiná platba
+1129	Platba výměny selhala
+1130	Neplatná adresa LNURL
+1131	Koncový bod LNURL musí používat HTTPS
+1132	Neplatný koncový bod žádosti o platbu
+1133	Koncový bod žádosti o platbu musí používat HTTPS
+1134	Neplatný příjemce Nostr v žádosti o platbu
+1135	npub.cash nevrátil žádost o platbu
+1136	Není to npub
+1137	Z tohoto mintu ecash nepřijímají
+1138	Žádný relay neodpověděl, zkuste to znovu, až budete online
+1139	Vaše podepisovací rozšíření neumí šifrovat (NIP-44)
+1140	Tento podepisovatel neumí šifrovat data peněženky
+1141	Stávající událost peněženky Nostr je nečitelná, synchronizace byla zrušena.
+1142	Stávající událost peněženky Nostr nelze dešifrovat, synchronizace byla zrušena na ochranu vašich klíčů.
+1143	Vaše podepisovací rozšíření ještě není připraveno
+1144	Vybraný podepisovatel není dostupný
