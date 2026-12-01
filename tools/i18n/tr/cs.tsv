@@ -1126,7 +1126,7 @@
 1125	Čas vrácení musí být v budoucnosti
 1126	Zamkněte pro osobu nebo kódem, ne obojím
 1127	Tento mint nepodporuje zamykání kódem
-1128	Toto ecash mezitím použila jiná platba
+1128	Tento ecash mezitím použila jiná platba
 1129	Platba výměny selhala
 1130	Neplatná adresa LNURL
 1131	Koncový bod LNURL musí používat HTTPS
@@ -1138,13 +1138,13 @@
 1137	Z tohoto mintu ecash nepřijímají
 1138	Žádný relay neodpověděl, zkuste to znovu, až budete online
 1139	Vaše podepisovací rozšíření neumí šifrovat (NIP-44)
-1140	Tento podepisovatel neumí šifrovat data peněženky
+1140	Tento podepisovač neumí šifrovat data peněženky
 1141	Stávající událost peněženky Nostr je nečitelná, synchronizace byla zrušena.
 1142	Stávající událost peněženky Nostr nelze dešifrovat, synchronizace byla zrušena na ochranu vašich klíčů.
 1143	Vaše podepisovací rozšíření ještě není připraveno
-1144	Vybraný podepisovatel není dostupný
+1144	Vybraný podepisovač není dostupný
 1145	Neplatná částka
-1146	Neznámý podepisovatel
+1146	Neznámý podepisovač
 1147	Neplatné limity výběru
 1148	Neplatné limity platby
 1149	Čas zámku musí být v budoucnosti

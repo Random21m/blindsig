@@ -1136,7 +1136,7 @@
 1135	npub.cash bir ödeme isteği döndürmedi
 1136	Bu bir npub değil
 1137	Bu mint’ten ecash kabul etmiyorlar
-1138	Hiçbir röle yanıt vermedi, çevrimiçi olunca tekrar deneyin
+1138	Hiçbir relay yanıt vermedi, çevrimiçi olunca tekrar deneyin
 1139	İmzalama eklentiniz şifreleyemiyor (NIP-44)
 1140	Bu imzalayıcı cüzdan verilerini şifreleyemiyor
 1141	Mevcut Nostr cüzdan olayı okunamıyor; eşitleme iptal edildi.
