@@ -23,6 +23,12 @@ const num = (a) => (a && typeof a === 'object' && a.toNumber ? a.toNumber() : Nu
 const plain = (p) => ({ id: p.id, amount: num(p.amount), secret: p.secret, C: p.C, ...(p.witness ? { witness: typeof p.witness === 'string' ? p.witness : JSON.stringify(p.witness) } : {}) });
 // what this wallet holds for a mint and unit, as a fingerprint (order doesn't matter)
 const fingerprint = (proofs) => proofs.map((p) => p.secret).sort().join(',');
+// a proof another app wrote is only taken in if it is well formed: the mint's state check looks at the
+// secret alone, so a proof with a bad amount, keyset id or signature would otherwise count as balance
+const validProof = (p) => !!p && typeof p === 'object' && typeof p.secret === 'string' && p.secret.length > 0 && p.secret.length <= 2048
+  && typeof p.id === 'string' && /^[0-9a-f]{16}$|^[0-9a-f]{66}$|^[A-Za-z0-9+/]{11}[A-Za-z0-9+/=]$/i.test(p.id)
+  && typeof p.C === 'string' && /^0[23][0-9a-f]{64}$/i.test(p.C)
+  && Number.isSafeInteger(num(p.amount)) && num(p.amount) > 0;
 const localKeys = () => Object.entries(S.proofs).filter(([, a]) => a && a.length).map(([k]) => k);
 
 const listeners = new Set();
@@ -152,7 +158,7 @@ async function doSync(gen) {
         if (gen !== signerGen) return;
         const local = getProofs(url, unit), have = new Set(local.map((p) => p.secret));
         const remoteProofs = new Map();
-        for (const e of evs) for (const p of e.proofs) if (p && p.secret) remoteProofs.set(p.secret, p);
+        for (const e of evs) for (const p of e.proofs) if (validProof(p)) remoteProofs.set(p.secret, p);
         const foreign = [...remoteProofs.values()].filter((p) => !have.has(p.secret));
         let hasPending = false;
         if (foreign.length || taken || others) {

@@ -27,7 +27,9 @@ export const on = (name, f) => events.addEventListener(name, (e) => f(e.detail))
 const emit = (name, detail) => events.dispatchEvent(new CustomEvent(name, { detail }));
 
 export const pool = new SimplePool();
-export const relays = () => (N.relays.length ? N.relays : DEFAULT_RELAYS);
+// only well-formed wss:// relays (older versions accepted ws://, which leaks everything in clear text)
+export const isRelayUrl = (r) => { try { const u = new URL(String(r)); return u.protocol === 'wss:' && !!u.hostname && !u.username && !u.password; } catch { return false; } };
+export const relays = () => { const rs = (N.relays || []).filter(isRelayUrl); return rs.length ? rs : DEFAULT_RELAYS; };
 
 /* ---------------- keys + signers ---------------- */
 export const seedSk = () => C.seedNostrSk();
@@ -368,13 +370,14 @@ export async function npcSync() {
 }
 
 // live updates from npub.cash (same challenge/response protocol as cashu.me)
-let npcWs = null, npcRetry = 0, npcRetryT = null, stopped = false;
+let npcWs = null, npcRetry = 0, npcRetryT = null, stopped = false, npcWsHost = '';
 export function npcConnect() {
+  if (npcWs && npcWsHost !== S.npc.host) npcDisconnect(); // server changed: drop the old socket
   if (!S.npc.enabled || npcWs || stopped || typeof WebSocket === 'undefined') return;
   const wsUrl = `wss://${S.npc.host}/api/v2/ws/quote`;
   let ws;
   try { ws = new WebSocket(wsUrl); } catch { return; }
-  npcWs = ws;
+  npcWs = ws; npcWsHost = S.npc.host;
   ws.onmessage = async (e) => {
     let m; try { m = JSON.parse(e.data); } catch { return; }
     try {
@@ -392,11 +395,13 @@ export function npcConnect() {
     } catch { ws.close(); }
   };
   ws.onclose = () => {
+    // a socket we already replaced or dropped: don't clear the current one or schedule a second reconnect
+    if (npcWs !== ws) return;
     npcWs = null;
     if (S.npc.enabled && !stopped) { clearTimeout(npcRetryT); npcRetryT = setTimeout(npcConnect, Math.min(30000, 1000 * 2 ** npcRetry++)); }
   };
 }
-function npcDisconnect() { clearTimeout(npcRetryT); try { npcWs?.close(); } catch {} npcWs = null; }
+function npcDisconnect() { clearTimeout(npcRetryT); const ws = npcWs; npcWs = null; try { ws?.close(); } catch {} }
 // claim a username: npub.cash answers 402 with a cashu payment request in X-Cashu
 async function npcUsernameCall(name, token) {
   const sg = await signer();
@@ -459,7 +464,7 @@ export const ODELL = '04c915daefee38317fa734444acee390a8269fe5810b2241e5e6dd343d
 /* ---------------- Nostr Wallet Connect (NIP-47) ---------------- */
 const NWC_METHODS = ['pay_invoice', 'make_invoice', 'get_balance', 'get_info', 'list_transactions', 'lookup_invoice'];
 const NWC_WINDOW = 300; // accept NWC requests within ±5 minutes to block replays after eviction
-let nwcSub = null;
+let nwcSub = null, nwcGen = 0;
 let nwcQueue = Promise.resolve();
 const enqueueNwc = (fn) => { const p = nwcQueue.then(fn, fn); nwcQueue = p.then(() => {}, () => {}); return p; };
 export function nwcNewConnection(allowance = 1000) {
@@ -471,12 +476,16 @@ export function nwcNewConnection(allowance = 1000) {
 export const nwcString = (c = S.nwc.conn) => c ? `nostr+walletconnect://${c.walletPk}?${relays().map((r) => 'relay=' + encodeURIComponent(r)).join('&')}&secret=${c.secret}` : '';
 export async function startNwc() {
   stopNwc();
-  const c = S.nwc.conn; if (!S.nwc.enabled || !c) return;
+  const gen = nwcGen;
+  const c = S.nwc.conn; if (!S.nwc.enabled || !c || stopped) return;
   const wsk = hexToBytes(c.walletSk);
   try {
     const info = finalizeEvent({ kind: 13194, created_at: now(), content: NWC_METHODS.join(' '), tags: [['encryption', 'nip44_v2 nip04']] }, wsk);
     await publish(info);
   } catch (e) { console.warn('nwc info', e); }
+  // stopped, restarted or handed to another tab while publishing: a second live subscription would
+  // run every payment twice (and keep paying after stopAll), so only the latest start subscribes
+  if (gen !== nwcGen || stopped || !S.nwc.enabled || S.nwc.conn !== c) return;
   // Normalize seen entries as { id, t } and prune by clock window rather than a fixed count
   const seenList = (S.nwc.seen || []).map((x) => (typeof x === 'string' ? { id: x, t: now() } : x)).filter((x) => x && x.id && x.t > now() - NWC_WINDOW * 2);
   const seen = new Set(seenList.map((x) => x.id));
@@ -514,7 +523,7 @@ export async function startNwc() {
     },
   });
 }
-export function stopNwc() { try { nwcSub?.close(); } catch {} nwcSub = null; }
+export function stopNwc() { nwcGen++; try { nwcSub?.close(); } catch {} nwcSub = null; }
 const payHash = (inv) => { try { return decodeBolt11(inv).sections.find((s) => s.name === 'payment_hash')?.value; } catch { return undefined; } };
 function nwcTx(h) {
   return {
@@ -736,12 +745,14 @@ export async function nutzapEnable(on) {
 }
 // keep the published mint list in step with ours
 export async function nutzapRefreshInfo() { if (NZ.enabled) await publishNutzapInfo(true); }
-let nzSub = null;
-export function stopNutzaps() { try { nzSub?.close(); } catch {} nzSub = null; }
+let nzSub = null, nzGen = 0;
+export function stopNutzaps() { nzGen++; try { nzSub?.close(); } catch {} nzSub = null; }
 export async function startNutzaps() {
   stopNutzaps();
+  const gen = nzGen;
   if (!NZ.enabled || stopped) return;
   let pk; try { pk = (await signer()).pubkey; } catch { return; }
+  if (gen !== nzGen || stopped || !NZ.enabled) return; // restarted or stopped meanwhile: don't leak a second subscription
   // our mints or relays changed since we last published: publish again
   const hash = JSON.stringify([relays(), S.mints.map((m) => m.url)]);
   if (NZ.pubHash !== hash) { publishNutzapInfo(true).then(() => { NZ.pubHash = hash; save(); }).catch(() => {}); }
@@ -750,6 +761,7 @@ export async function startNutzaps() {
   });
 }
 const nzBusy = new Set();
+let nzRetryAt = Infinity; // oldest nutzap that failed on a network error: `since` must not move past it
 async function redeemNutzap(ev) {
   if (NZ.seen.includes(ev.id) || nzBusy.has(ev.id)) return;
   nzBusy.add(ev.id);
@@ -758,14 +770,14 @@ async function redeemNutzap(ev) {
     const url = normUrl(tag('u') || ''), unit = tag('unit') || 'sat';
     const proofs = ev.tags.filter((t) => t[0] === 'proof').map((t) => { try { return JSON.parse(t[1]); } catch { return null; } }).filter(Boolean);
     // Clamp NZ.since to now() so a forged future created_at can never poison nutzap sync permanently
-    const done = () => { NZ.seen = [ev.id, ...NZ.seen].slice(0, 500); NZ.since = Math.max(NZ.since || 0, Math.min(now(), ev.created_at)); save(); };
+    const done = () => { NZ.seen = [ev.id, ...NZ.seen].slice(0, 500); NZ.since = Math.max(NZ.since || 0, Math.min(now(), ev.created_at, nzRetryAt)); save(); };
     if (!url || !proofs.length || !mintOf(url)) return done(); // only from mints we listed
     let t;
     try { t = C.parseToken(getEncodedToken({ mint: url, proofs, unit, memo: ev.content || undefined })); }
     catch { return done(); } // malformed proof payload: mark done so it doesn't error forever
     let h;
     // a network hiccup: try again next time; anything else (spent, not our key, bad proofs): give up on it
-    try { h = await C.receiveEcash(t); } catch (e) { if (!/fetch|network|timeout|offline/i.test(e.message || '')) done(); throw e; }
+    try { h = await C.receiveEcash(t); } catch (e) { if (!/fetch|network|timeout|offline/i.test(e.message || '')) done(); else nzRetryAt = Math.min(nzRetryAt, ev.created_at); throw e; }
     h.nutzap = { from: ev.pubkey, id: ev.id }; if (ev.content) h.memo = ev.content.slice(0, 140);
     done(); emit('nutzap', h);
   } finally { nzBusy.delete(ev.id); }
@@ -792,6 +804,8 @@ export function nutzapMint(info, amount) {
   return ok.includes(S.active) ? S.active : ok.sort((a, b) => bal(b, 'sat') - bal(a, 'sat'))[0] || null;
 }
 export async function sendNutzap(info, amount, comment, url) {
+  // ecash on a mint they don't list can't be redeemed by them (it would sit locked to their key for a week)
+  if (!info || !info.ok || !info.key || !(info.mints || []).includes(url)) throw new Error('they don’t accept ecash from this mint');
   // Pass mint & unit explicitly so we never mutate global S.active / S.unit across await
   const h = await C.sendEcash(amount, { mint: url, unit: 'sat', lockTo: info.key, returnAfter: 7 * 864e5, memo: comment || undefined });
   const proofs = (await C.tokenProofs(h.token, url, 'sat')).map((p) => ({ id: p.id, amount: p.amount.toNumber ? p.amount.toNumber() : Number(p.amount), secret: p.secret, C: p.C }));
