@@ -1143,3 +1143,8 @@
 1142	No se pudo descifrar el evento de cartera de Nostr existente; se canceló la sincronización para proteger tus claves.
 1143	Tu extensión de firma aún no está lista
 1144	El firmante elegido no está disponible
+1145	Importe no válido
+1146	Firmante desconocido
+1147	Límites de retiro no válidos
+1148	Límites de pago no válidos
+1149	La hora de bloqueo debe ser futura

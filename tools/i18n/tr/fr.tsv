@@ -1143,3 +1143,8 @@
 1142	Impossible de déchiffrer l’événement de portefeuille Nostr existant ; synchronisation annulée pour protéger vos clés.
 1143	Votre extension de signature n’est pas encore prête
 1144	Le signataire choisi n’est pas disponible
+1145	Montant invalide
+1146	Signataire inconnu
+1147	Limites de retrait invalides
+1148	Limites de paiement invalides
+1149	L’heure de verrouillage doit être dans le futur

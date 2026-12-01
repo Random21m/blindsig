@@ -1143,3 +1143,8 @@
 1142	Não foi possível decifrar o evento de carteira Nostr existente; sincronização cancelada para proteger as suas chaves.
 1143	A sua extensão de assinatura ainda não está pronta
 1144	O assinante escolhido não está disponível
+1145	Valor inválido
+1146	Assinante desconhecido
+1147	Limites de levantamento inválidos
+1148	Limites de pagamento inválidos
+1149	A hora de bloqueio tem de ser no futuro

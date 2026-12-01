@@ -1143,3 +1143,8 @@
 1142	Das vorhandene Nostr-Wallet-Ereignis konnte nicht entschlüsselt werden. Die Synchronisierung wurde zum Schutz deiner Schlüssel abgebrochen.
 1143	Deine Signatur-Erweiterung ist noch nicht bereit
 1144	Der gewählte Signierer ist nicht verfügbar
+1145	Ungültiger Betrag
+1146	Unbekannter Signierer
+1147	Ungültige Auszahlungslimits
+1148	Ungültige Zahlungslimits
+1149	Die Sperrzeit muss in der Zukunft liegen

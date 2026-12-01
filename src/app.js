@@ -202,9 +202,9 @@ function priceChart() {
   const cur = st.fiatCur;
   sheet('Bitcoin price', `<div class="pch" data-notr>
       <div class="pcp" id="pcP">${S.price[cur] ? money(S.price[cur], cur) : '…'}</div>
-      <div class="pcc" id="pcC" aria-live="polite">&nbsp;</div>
+      <div class="pcc" id="pcC">&nbsp;</div>
     </div>
-    <div class="pcw" id="pcW" tabindex="0" role="img" aria-label="Bitcoin price chart"><div class="pcmsg dim small" id="pcM">Loading…</div></div>
+    <div class="pcw" id="pcW" tabindex="0" role="slider" aria-orientation="horizontal" aria-label="Bitcoin price chart" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"><div class="pcmsg dim small" id="pcM">Loading…</div></div>
     <div class="pct dim small" data-notr><span id="pcT0"></span><span id="pcT1"></span></div>
     ${seg(CH.RANGES.map(([k, p]) => [p, k]), chartPeriod)}
     <dl class="kv" id="pcK"></dl>
@@ -219,11 +219,13 @@ function priceChart() {
       if (scrub >= 0) {
         const [t, p] = pts[scrub], d = p - s.first;
         P.textContent = money(p, cur);
+        W.setAttribute('aria-valuenow', String(scrub)); W.setAttribute('aria-valuetext', `${money(p, cur)}, ${CH.when(t, chartPeriod)}`);
         Cc.className = 'pcc ' + (d < 0 ? 'dn' : 'up');
         Cc.innerHTML = `<bdi>${d < 0 ? '▼' : '▲'} ${esc(money(Math.abs(d), cur))} (${Math.abs((d / s.first) * 100).toFixed(2)}%)</bdi> · <bdi>${esc(CH.when(t, chartPeriod))}</bdi>`;
         return;
       }
       P.textContent = money(s.last, cur);
+      W.setAttribute('aria-valuemax', String(pts.length - 1)); W.setAttribute('aria-valuenow', String(pts.length - 1)); W.setAttribute('aria-valuetext', `${money(s.last, cur)}, ${CH.when(pts[pts.length - 1][0], chartPeriod)}`);
       Cc.className = 'pcc ' + (s.change < 0 ? 'dn' : 'up');
       Cc.innerHTML = `<bdi>${s.change < 0 ? '▼' : '▲'} ${esc(money(Math.abs(s.change), cur))} (${Math.abs(s.pct).toFixed(2)}%)</bdi> · <span>${esc(I18N.t(label()))}</span>`;
     }
@@ -908,7 +910,7 @@ function sendSheet(tab = 'ecash', prefill = '') {
         const okMint = N.requestMintOk(req, S.active), fee = okMint ? N.requestFee(req, S.active) : 0;
         const alt = req.mints.find((u) => mintOf(u));
         const short = req.amount && req.amount + fee > bal(S.active);
-        x.innerHTML = kv([['Amount', req.amount ? `<b>${esc(fmt(req.amount, req.unit))}</b>` : 'Payer chooses'], fee && ['Fee from this mint', esc(fmt(fee, req.unit))], fee && req.amount && ['Total', `<b>${esc(fmt(req.amount + fee, req.unit))}</b>`], req.memo && ['For', `<span dir="auto">${esc(req.memo)}</span>`], ['Mints', req.mints.length ? esc(req.mints.map(host).join(', ')) + (req.strict ? '' : ' (preferred)') : 'Any'], req.lock && ['Lock', esc(req.lock.slice(0, 14)) + '…'], ['Delivery', req.transport ? (req.transport.type === 'post' ? 'HTTP POST' : 'nostr') : terminal ? 'Back to the terminal (NFC)' : 'none']])
+        x.innerHTML = kv([['Amount', req.amount ? `<b>${esc(fmt(req.amount, req.unit))}</b>` : 'Payer chooses'], fee && ['Fee from this mint', esc(fmt(fee, req.unit))], fee && req.amount && ['Total', `<b>${esc(fmt(req.amount + fee, req.unit))}</b>`], req.memo && ['For', `<span dir="auto" data-notr>${esc(req.memo)}</span>`], ['Mints', req.mints.length ? esc(req.mints.map(host).join(', ')) + (req.strict ? '' : ' (preferred)') : 'Any'], req.lock && ['Lock', esc(req.lock.slice(0, 14)) + '…'], ['Delivery', req.transport ? (req.transport.type === 'post' ? 'HTTP POST' : 'nostr') : terminal ? 'Back to the terminal (NFC)' : 'none']])
           + (req.unit !== S.unit ? `<p class="warn">This request is in ${esc(unitLabel(req.unit))}. Switch unit first.</p>` : '')
           + (okMint ? '' : `<p class="warn">The request only accepts ${esc(req.mints.map(host).join(', '))}.</p>${alt ? `<button class="btn wide" id="swm">Switch to ${esc(host(alt))}</button>` : ''}`)
           + (fee ? '<p class="dim small">This mint isn’t on the request’s list, so the recipient adds a fee to move the ecash to theirs.</p>' : '')
@@ -1009,7 +1011,9 @@ function multinutSheet(invoice, amount) {
       const parts = fields.filter((f) => !f.disabled && parseInt(f.value, 10) > 0).map((f) => [f.dataset.u, parseInt(f.value, 10)]);
       if (!(await bigOk(amount))) return;
       const res = await C.payMultinut(invoice, parts);
-      done({ kind: 'ln-out', amount, unit: S.unit, fee: res.reduce((t, h) => t + (h.fee || 0), 0) }, 'Paid');
+      // show the total, but keep a note on a real history entry (the first part's), so it is really saved
+      const total = { amount, fee: res.reduce((t, h) => t + (h.fee || 0), 0) };
+      done(res[0] ? new Proxy(res[0], { get: (t, k) => (k in total ? total[k] : t[k]) }) : { kind: 'ln-out', amount, unit: S.unit, fee: total.fee }, 'Paid');
     });
   }, { back: () => sendSheet('ln', invoice) });
 }
@@ -1375,7 +1379,7 @@ function giftView(h, fromLog) {
   const link = giftLink(h.token), g = splitGift(h.memo), canvas = document.createElement('canvas');
   let blob = null, url = '';
   sheet('Gift card', `<div class="gcard"><img id="gImg" alt=""></div>
-    <div class="gds" role="radiogroup" aria-label="Design">${GIFT.DESIGNS.map(([k, l]) => `<button role="radio" class="gd gd-${k}" data-d="${k}" aria-checked="${(h.gift?.design || 'winter') === k}"><i aria-hidden="true"></i>${l}</button>`).join('')}</div>
+    ${designPicker(h.gift?.design || 'winter')}
     <div class="btnrow"><button class="btn primary" id="gSh">Share</button><button class="btn" id="gSv">Save image</button></div>
     <div class="btnrow"><button class="btn" id="gCl">Copy link</button>${typeof window.print === 'function' ? '<button class="btn" id="gPr">Print</button>' : ''}</div>
     ${hasNfc() ? '<button class="btn wide" id="gNfc">Write to NFC card</button><p class="dim small center">Any phone that taps the card opens the gift, iPhones too.</p>' : ''}
@@ -1586,7 +1590,7 @@ function detail(h) {
   if ((h.unit || 'sat') === 'sat' && st.fiat && !h.fx && counted(h)) fillFx([h]).then((n) => { if (n && open && shownDetail === h) detail(h); });
   const stx = { pending: 'Pending', done: 'Complete', claimed: 'Claimed', reclaimed: 'Reclaimed', returned: 'Came back: not claimed in time', expired: 'Expired', failed: 'Failed, ecash returned' }[h.status];
   sheet(`${verb} · ${via}`, `<p class="big">${bigAmt(h.amount, h.unit, h.kind.endsWith('out') ? '−' : '+')}</p>
-    ${kv([['Status', stx], h.kind === 'chain-out' && ['To', `<code>${esc(h.request)}</code>`], ['Mint', esc(host(h.mint))], ['Time', new Date(h.ts).toLocaleString(I18N.dateLocale())], h.fee && ['Fee', esc(fmt(h.fee, h.unit))], ...valueRows(h), h.memo && h.memo !== h.request && ['Memo', `<span dir="auto">${esc(h.memo)}</span>`], h.preimage && ['Preimage', `<code>${esc(h.preimage)}</code>`], h.outpoint && ['Transaction', `<code>${esc(h.outpoint)}</code>`]])}
+    ${kv([['Status', stx], h.kind === 'chain-out' && ['To', `<code>${esc(h.request)}</code>`], ['Mint', esc(host(h.mint))], ['Time', new Date(h.ts).toLocaleString(I18N.dateLocale())], h.fee && ['Fee', esc(fmt(h.fee, h.unit))], ...valueRows(h), h.memo && h.memo !== h.request && ['Memo', `<span dir="auto" data-notr>${esc(h.memo)}</span>`], h.preimage && ['Preimage', `<code>${esc(h.preimage)}</code>`], h.outpoint && ['Transaction', `<code>${esc(h.outpoint)}</code>`]])}
     ${h.request && h.kind !== 'chain-out' ? `<details class="more"><summary>${h.method === 'bolt12' ? 'Offer' : 'Invoice'}</summary><pre class="armor sm">${esc(h.request)}</pre><button class="btn wide" id="cpi">${h.method === 'bolt12' ? 'Copy offer' : 'Copy invoice'}</button></details>` : ''}
     ${(h.kind === 'ln-out' || h.kind === 'chain-out') && h.status === 'pending' ? '<button class="btn wide" id="st">Check payment</button>' : ''}
     ${h.kind === 'ln-in' && h.status === 'expired' ? '<button class="btn wide" id="re">Check again</button>' : ''}
