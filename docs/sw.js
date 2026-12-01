@@ -1,18 +1,24 @@
 // blindsig service worker: caches the app shell so it opens offline.
-// Mint API calls are never cached. Fonts are served from this site, so no third party sees app loads.
-const VERSION = 'mx3u4tbz';
-const SHELL = ['./', './index.html', './app.js', './manifest.webmanifest', './fonts/fonts.css', './icons/icon.svg', './icons/icon-192.png', './icons/apple-touch-icon.png'];
+// Cross-origin requests (mints, relays, FX/price APIs) are never touched or cached.
+// Fonts are served from this site, so no third party sees app loads.
+const VERSION = '929b7d6c8c7c';
+const PREFIX = 'blindsig-shell-';
+const CACHE = PREFIX + VERSION;
+const SHELL = ['./', './index.html', './app.js', './bip353.js', './manifest.webmanifest', './fonts/fonts.css', './icons/icon.svg', './icons/icon-192.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
   // cache: 'reload' skips the browser's HTTP cache, so a new version never stores an older app.js
-  // (GitHub Pages lets browsers keep files for 10 minutes, and updates can come faster than that)
-  e.waitUntil(caches.open('shell-' + VERSION).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
+  // (GitHub Pages lets browsers keep files for 10 minutes, and updates can come faster than that).
+  // addAll is all-or-nothing: if any file fails, this worker never activates and the old,
+  // internally consistent version keeps running (HTML and app.js always come from one build).
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== 'shell-' + VERSION).map((k) => caches.delete(k))))
+      // only our own caches (this origin may host other projects); /^shell-<id>$/ is the old naming
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && (k.startsWith(PREFIX) || /^shell-[0-9a-z]{6,12}$/.test(k))).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -22,24 +28,25 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
 
-  if (url.origin !== self.location.origin) return; // mints: straight to network
+  if (url.origin !== self.location.origin) return; // mints, relays, APIs: straight to network, never cached
+  if (url.pathname.endsWith('/version.json')) return; // update check must always see the live site
 
   // Serve cached shell index.html first so HTML and app.js stay version-locked and bearer tokens in
   // ?token= / ?share_text= query strings NEVER leave the device to hit origin/CDN access logs.
   if (req.mode === 'navigate') {
     e.respondWith(
-      caches.open('shell-' + VERSION).then((c) =>
+      caches.open(CACHE).then((c) =>
         c.match('./index.html').then((hit) =>
           hit || fetch(new Request('./index.html', { cache: 'no-cache' }))
-            .then((r) => (r.ok ? r : caches.match('./index.html').then((fb) => fb || r)))
-            .catch(() => caches.match('./index.html'))
+            .catch(() => new Response('blindsig is offline and has not finished installing. Open it once while online.', { status: 503, headers: { 'content-type': 'text/plain; charset=utf-8' } }))
         )
       )
     );
     return;
   }
-  e.respondWith(caches.match(req, { ignoreSearch: true }).then((hit) => hit || fetch(req).then((r) => {
-    if (r.ok && /\/(i18n|fonts)\//.test(url.pathname)) { const copy = r.clone(); caches.open('shell-' + VERSION).then((c) => c.put(req, copy)); }
+  e.respondWith(caches.open(CACHE).then((c) => c.match(req, { ignoreSearch: true }).then((hit) => hit || fetch(req).then((r) => {
+    // language files and fonts are cached on first use (same-origin, successful responses only)
+    if (r.ok && r.type === 'basic' && /\/(i18n|fonts)\//.test(url.pathname)) c.put(req, r.clone());
     return r;
-  })));
+  }))));
 });

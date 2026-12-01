@@ -41,7 +41,7 @@ function snowflake(g, x, y, r) {
   g.restore();
 }
 function decor(g, d, L, prompt = '$ gift_') {
-  const r = rng(d.length * 977 + 5);
+  const r = rng(String(d || '').length * 977 + 5);
   if (d === 'winter') {
     g.fillStyle = 'rgba(255,255,255,.5)';
     for (let i = 0; i < 70; i++) { const x = r() * W, y = r() * H * 0.5, s = 1.5 + r() * 3.5; g.globalAlpha = 0.15 + r() * 0.45; g.beginPath(); g.arc(x, y, s, 0, 7); g.fill(); }

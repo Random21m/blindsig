@@ -31,7 +31,7 @@ ambient theme lighting, crisp inline SVG iconography, JetBrains Mono tabular num
   --shadow-card:0 1px 2px rgba(6,8,13,.38),0 16px 38px -18px rgba(6,8,13,.72);
   --shadow-sm:0 1px 2px rgba(6,8,13,.28),0 6px 16px -6px rgba(6,8,13,.48);
   --shadow-sheet:0 -16px 56px rgba(4,6,10,.78),0 0 0 1px rgba(255,255,255,.06);
-  --ink:#eef2f7;--ink2:#c5cedd;--dim:#9aa6ba;--faint:#808ea3;
+  --ink:#eef2f7;--ink2:#c5cedd;--dim:#9aa6ba;--faint:#8b99ae;
   --warn:#eab05c;--warn-soft:rgba(234,176,92,.12);--warn-border:rgba(234,176,92,.36);
   --err:#eb7d6d;--err-soft:rgba(235,125,109,.12);--err-border:rgba(235,125,109,.38);
   --ac:#6ee29b;--ac-hi:#8aedb1;--ac-lo:#4fc87f;--ac-ink:#091a11;
@@ -54,6 +54,7 @@ ambient theme lighting, crisp inline SVG iconography, JetBrains Mono tabular num
   --ac-soft:rgba(224,130,82,.14);--ac-border:rgba(224,130,82,.40);
   --ac-ambient:rgba(224,130,82,.10);--glow:rgba(224,130,82,.28);--warn:#e5b862;--err:#e76c6c}
 
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 /* no double-tap zoom: quick taps on the keypad must never enlarge the page */
 html,button,a,input,textarea,select,label{touch-action:manipulation}
@@ -78,12 +79,13 @@ button,input,textarea,select{font:inherit;color:inherit}
 button{cursor:pointer;border:0;background:none;padding:0}
 a{color:var(--ac);text-decoration:none;transition:opacity .15s}
 a:hover{text-decoration:underline}
-:focus-visible{outline:2px solid var(--ac);outline-offset:2px;border-radius:8px}
+:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
 #sheetTitle:focus{outline:none}
 .ic{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0;display:inline-block}
 .ic-sm{width:16px;height:16px}
 .ic-xs{width:14px;height:14px}
-.app{max-width:520px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 10px) 18px calc(env(safe-area-inset-bottom) + 40px)}
+.app{max-width:520px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 10px) max(18px,env(safe-area-inset-right)) calc(env(safe-area-inset-bottom) + 40px) max(18px,env(safe-area-inset-left))}
 .cur{animation:blink 1.1s steps(1) infinite;color:var(--ac)}
 @keyframes blink{50%{opacity:0}}
 
@@ -160,7 +162,8 @@ a:hover{text-decoration:underline}
   font-size:14px;line-height:1.45;color:var(--ink2)}
 .motd b{color:var(--ink)}
 .motd p{margin:0;flex:1}
-.motd button{color:var(--dim);width:28px;height:28px;border-radius:8px;display:grid;place-items:center;flex:none;transition:background .15s,color .15s}
+.motd button{position:relative;color:var(--dim);width:28px;height:28px;border-radius:8px;display:grid;place-items:center;flex:none;transition:background .15s,color .15s}
+.motd button::after,.back::after,.x::after{content:"";position:absolute;inset:-8px}
 .motd button:hover{color:var(--ink);background:rgba(255,255,255,.08)}
 .motd .lnk{width:auto;height:auto;display:inline;color:var(--ac);text-decoration:underline;font:500 inherit;padding:0;background:none!important}
 
@@ -186,11 +189,12 @@ a:hover{text-decoration:underline}
 .balrow{
   direction:ltr;display:flex;align-items:baseline;gap:6px;margin:10px 0 16px;
   color:var(--ac);white-space:nowrap;cursor:pointer;-webkit-user-select:none;user-select:none;
-  transition:opacity .15s}
+  max-width:100%;overflow-x:auto;scrollbar-width:none;transition:opacity .15s}
+.balrow::-webkit-scrollbar{display:none}
 .balrow:active{opacity:.82}
 .bal{
   font-family:var(--d);font-weight:300;letter-spacing:-.045em;
-  font-size:clamp(46px,13.5vw,68px);line-height:1;
+  font-size:clamp(38px,13.5vw,68px);line-height:1;
   text-shadow:0 0 28px var(--glow);font-variant-numeric:tabular-nums}
 #balPre{font-family:var(--d);font-weight:300;font-size:clamp(28px,8vw,42px);line-height:1;opacity:.85}
 #balPost{font:500 17px var(--mono);color:var(--dim);margin-inline-start:5px;letter-spacing:-.01em}
@@ -331,14 +335,14 @@ a:hover{text-decoration:underline}
   border-bottom:1px solid var(--line2)}
 .bar h2{flex:1;margin:0;font:650 17px var(--sans);letter-spacing:-.02em;color:var(--ink)}
 .back,.x{
-  width:36px;height:36px;border-radius:999px;
+  position:relative;width:36px;height:36px;border-radius:999px;
   display:grid;place-items:center;
   color:var(--dim);background:rgba(255,255,255,.05);border:1px solid var(--line2);
   transition:background .15s,color .15s,transform .1s}
 .back{margin-inline-start:-6px}
 .x:hover,.back:hover{color:var(--ink);background:rgba(255,255,255,.11);border-color:var(--line)}
 .x:active,.back:active{transform:scale(.92)}
-.sb{padding:18px 20px 0}
+.sb{padding:18px 20px 0;overflow-wrap:break-word}
 .sb p{margin:0 0 14px}
 .sb h3{font:600 11.5px var(--mono);text-transform:uppercase;letter-spacing:.08em;color:var(--faint);margin:24px 0 10px}
 .sb .btn + .btn,.sb .btn.wide{margin-top:10px}
@@ -374,6 +378,7 @@ textarea,.field{
   transition:border-color .16s,box-shadow .16s}
 textarea{font:14.5px/1.55 var(--mono);word-break:break-all}
 textarea::placeholder,.field::placeholder{word-break:normal;overflow-wrap:break-word;font-family:var(--sans);color:var(--faint)}
+textarea:focus-visible,.field:focus-visible{border-color:var(--ac)}
 textarea:focus,.field:focus{border-color:var(--ac-border);box-shadow:inset 0 1px 3px rgba(4,6,10,.45),0 0 0 3px var(--ac-soft)}
 select.field{appearance:none;-webkit-appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--dim) 50%),linear-gradient(135deg,var(--dim) 50%,transparent 50%);background-position:calc(100% - 20px) 50%,calc(100% - 14px) 50%;background-size:6px 6px;background-repeat:no-repeat;padding-inline-end:38px}
 [dir=rtl] select.field{background-position:14px 50%,20px 50%}
@@ -408,6 +413,7 @@ select.field{appearance:none;-webkit-appearance:none;background-image:linear-gra
 [dir=rtl] .kv dd{text-align:left}
 .big,.mb{direction:ltr;unicode-bidi:isolate}
 .kv b{color:var(--ac);font-weight:600}
+.kv code,.ks code{overflow-wrap:anywhere}
 .kv code{font-size:12px;font-family:var(--mono);padding:2px 6px;border-radius:6px;background:rgba(164,178,204,.1)}
 .warn{color:var(--warn);font-size:14.5px}
 .warnt{color:var(--warn)}
@@ -488,7 +494,7 @@ select.field{appearance:none;-webkit-appearance:none;background-image:linear-gra
   min-height:160px;max-height:44dvh;overflow:auto;margin:0;padding:14px 16px;
   border-radius:14px;background:var(--input);border:1px solid var(--line);
   box-shadow:inset 0 1px 3px rgba(4,6,10,.55);
-  color:var(--ac);font:12.5px/1.55 var(--mono);white-space:pre-wrap}
+  color:var(--ac);font:12.5px/1.55 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
 
 /* Lists, Mints & Native iOS-Style Settings Menu */
 .mints,.sugs,.menu,.keys,.mn,.ks{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
@@ -621,7 +627,7 @@ details.more[open]{padding-bottom:14px}
   background-color:var(--bg);
   background-image:radial-gradient(ellipse 90% 360px at 50% -80px,var(--ac-ambient),transparent 72%);
   display:flex;flex-direction:column;align-items:center;
-  padding:calc(env(safe-area-inset-top) + 18px) 20px calc(env(safe-area-inset-bottom) + 16px);overflow:auto}
+  padding:calc(env(safe-area-inset-top) + 18px) max(20px,env(safe-area-inset-right)) calc(env(safe-area-inset-bottom) + 16px) max(20px,env(safe-area-inset-left));overflow:auto}
 #pinLock[hidden]{display:none}
 #pinLock>.brand{align-self:flex-start;direction:ltr;flex:0 0 auto}
 .plbox{width:100%;max-width:360px;margin:auto 0;padding-top:12px}
@@ -663,7 +669,7 @@ details.more[open]{padding-bottom:14px}
   border:1px solid var(--line);box-shadow:var(--specular);overflow:hidden}
 .spl li{display:flex;justify-content:space-between;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line2)}.spl li:last-child{border:0}.spl b{font:600 14.5px var(--mono);white-space:nowrap}
 .smbtn{
-  display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;
+  display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:5px 10px;border-radius:999px;
   color:var(--dim);background:rgba(255,255,255,.035);border:1px solid var(--line2);
   font-size:11.5px;transition:color .15s,border-color .15s,background .15s}
 .smbtn:hover{color:var(--ink);border-color:var(--line);background:rgba(255,255,255,.06)}
@@ -720,7 +726,7 @@ details.more[open]{padding-bottom:14px}
   color:var(--ink);border:1px solid var(--line-strong);border-left:3.5px solid var(--ac);
   padding:12px 16px;border-radius:14px;font-size:14.5px;font-weight:500;
   opacity:0;pointer-events:none;transition:opacity .2s,transform .24s cubic-bezier(.22,1,.36,1);z-index:60;
-  max-width:calc(100vw - 28px);
+  max-width:calc(100vw - 28px);overflow-wrap:anywhere;
   box-shadow:var(--specular),0 14px 36px rgba(4,6,10,.65)}
 #toast[data-kind=warn]{border-left-color:var(--warn)}#toast[data-kind=err]{border-left-color:var(--err)}
 #toast.on{opacity:1;transform:translate(-50%,0)}
@@ -737,7 +743,7 @@ details.more[open]{padding-bottom:14px}
 }
 /* Small phones: everything still fits, primary buttons stay reachable */
 @media (max-width:370px){
-  .app{padding-left:14px;padding-right:14px}
+  .app{padding-left:max(14px,env(safe-area-inset-left));padding-right:max(14px,env(safe-area-inset-right))}
   .top{gap:5px}.brand{gap:7px;font-size:14.5px}.brand-mark{width:28px;height:28px;border-radius:8px}
   .btcp{padding:0 9px;font-size:11.5px;height:30px}
   .tbtn{min-width:34px;height:34px;padding:0 7px;font-size:12px}
@@ -748,14 +754,21 @@ details.more[open]{padding-bottom:14px}
   .seg:has(> :nth-child(4)) button{font:500 11.5px var(--sans);letter-spacing:-.1px;padding:0 2px}
   .btn{padding:0 12px}
   .sb{padding:14px 16px 0}
+  .pinpad .pkp{gap:12px 18px}
+  .seed li{padding:10px 11px;font-size:14.5px}
 }
+/* iOS zooms the page when a focused field is under 16px */
+@media (hover:none) and (pointer:coarse){textarea,.field,select.field,input.field{font-size:16px!important}}
+@media (forced-colors:active){.tg i{border-color:ButtonText}.tg input:checked + i{background:Highlight}.btn,.kp button,.tabs button,.seg button{border:1px solid ButtonText}.btn:disabled{opacity:1;color:GrayText}}
 @media (max-height:760px){.kp{gap:6px}.kp button{min-height:46px;font-size:20px}}
 @media (max-height:660px){.kp button{min-height:40px;font-size:19px}.big{font-size:36px;margin:12px 0 4px!important}}
 </style>
 </head>
 <body>
+<noscript><p style="padding:24px;color:#eef2f7;font:16px/1.5 system-ui,sans-serif">blindsig needs JavaScript to run. Nothing is loaded from third parties.</p></noscript>
 <main class="app">
   <header class="top">
+    <h1 class="sr">blindsig</h1>
     <div class="brand">
       <span class="brand-mark" aria-hidden="true">
         <svg viewBox="0 0 32 32" fill="none">
@@ -767,13 +780,13 @@ details.more[open]{padding-bottom:14px}
       </span>
       <span><b>$</b> blindsig<span class="cur">_</span></span>
     </div>
-    <button class="btcp" id="btcPrice" hidden aria-label="Bitcoin price chart"><i class="live"></i><span id="btcVal"></span><b id="btcDir"></b></button>
+    <button class="btcp" id="btcPrice" hidden aria-label="Bitcoin price chart"><i class="live" aria-hidden="true"></i><span id="btcVal"></span><b id="btcDir"></b></button>
     <button class="tbtn" id="instBtn" hidden>Install</button>
     <button class="tbtn" id="lockBtn" hidden aria-label="Lock"><svg class="ic" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></button>
     <button class="tbtn" id="setBtn" aria-label="Settings"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></button>
   </header>
   <div class="mline">
-    <button class="mintline" id="mintChip" aria-label="Choose mint"><i class="dot"></i><span class="mt"><b id="mintName" data-notr>No mint selected</b><small id="mintHost" data-notr></small></span><span class="chev" aria-hidden="true"><svg class="ic ic-sm" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg></span></button>
+    <button class="mintline" id="mintChip" aria-label="Choose mint"><i class="dot" aria-hidden="true"></i><span class="mt"><b id="mintName" data-notr>No mint selected</b><small id="mintHost" data-notr></small></span><span class="chev" aria-hidden="true"><svg class="ic ic-sm" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg></span></button>
     <button id="unitChip" hidden aria-label="Switch unit">SAT</button>
   </div>
   <div class="motd" id="tabWarn" hidden role="status"><p><b>Keep your wallet safe:</b> you’re using blindsig in a Safari tab. Safari can clear a website’s data after about a week without a visit, and that includes this wallet. Add it to your Home Screen and back up your seed phrase. <button class="lnk" id="tabHow">How to install</button></p><button id="tabWarnX" aria-label="Dismiss"><svg class="ic ic-xs" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>
@@ -809,9 +822,9 @@ details.more[open]{padding-bottom:14px}
 </main>
 
 <div class="sheetw" id="sheet" hidden><div class="backdrop"></div><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle"><div id="sheetBody"></div></div></div>
-<div id="scanner" role="dialog" aria-modal="true" aria-label="Scan QR code" hidden><video playsinline muted></video><div class="frame"></div><p class="scanlab">Point at a QR code<span id="scanProg"></span><span id="scanNfc" hidden>or tap an NFC card</span></p><button class="btn" id="scanClose">Close</button></div>
-<div id="toast" role="status"></div>
-<div id="tabLock" hidden><div><h2>Already open</h2><p>blindsig is open in another tab or window. To keep your ecash safe, only one can run at a time.</p><button class="btn primary wide" id="tlUse">Use it here instead</button></div></div>
+<div id="scanner" role="dialog" aria-modal="true" aria-label="Scan QR code" hidden><video playsinline muted aria-hidden="true"></video><div class="frame"></div><p class="scanlab">Point at a QR code<span id="scanProg"></span><span id="scanNfc" hidden>or tap an NFC card</span></p><button class="btn" id="scanClose">Close</button></div>
+<div id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+<div id="tabLock" role="alertdialog" aria-modal="true" aria-labelledby="tabLockT" aria-describedby="tabLockD" hidden><div><h2 id="tabLockT">Already open</h2><p id="tabLockD">blindsig is open in another tab or window. To keep your ecash safe, only one can run at a time.</p><button class="btn primary wide" id="tlUse">Use it here instead</button></div></div>
 <script type="module" src="app.js"></script>
 </body>
 </html>

@@ -138,7 +138,7 @@ export function nostrUI(x) {
         const v = r.value, box = $('#sgx', b);
         if (v === 'seed') { await N.setSigner('seed'); nostr(); return; }
         if (v === 'nip07') { try { await N.setSigner('nip07'); nostr(); } catch (e) { toast(niceErr(e), 'err'); nostr(); } return; }
-        box.innerHTML = `<form class="addm" id="sf"><input id="sv" class="field" placeholder="${v === 'nsec' ? 'nsec1…' : 'bunker://…'}" autocapitalize="off" autocomplete="off"><button class="btn primary">Use</button></form>`;
+        box.innerHTML = `<form class="addm" id="sf"><input id="sv" class="field" ${v === 'nsec' ? 'type="password" ' : ''}placeholder="${v === 'nsec' ? 'nsec1…' : 'bunker://…'}" autocapitalize="off" autocomplete="off" spellcheck="false"><button class="btn primary">Use</button></form>`;
         $('#sf', b).onsubmit = async (e) => {
           e.preventDefault();
           try { await N.setSigner(v, $('#sv', b).value); await N.signer(); toast('Signer updated'); nostr(); } catch (er) { toast(niceErr(er), 'err'); }
@@ -147,7 +147,10 @@ export function nostrUI(x) {
       $$('.keys button', b).forEach((x2) => (x2.onclick = () => { S.nostr.relays = N.relays().filter((r) => r !== x2.dataset.r); save(); N.startAll(); nostr(); }));
       $('#ar', b).onsubmit = (e) => {
         e.preventDefault(); let r = $('#rl', b).value.trim(); if (!r) return;
-        if (!/^wss?:\/\//.test(r)) r = 'wss://' + r;
+        if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(r)) r = 'wss://' + r;
+        // encrypted relays only (plain ws:// is accepted just for local/onion relays)
+        if (!N.isRelayUrl(r)) { toast('Relays must be wss:// addresses (ws:// only for local or .onion relays)', 'err'); return; }
+        r = r.replace(/\/+$/, '');
         S.nostr.relays = [...new Set([...N.relays(), r])]; save(); N.startAll(); nostr();
       };
       $('#t_nz', b).onchange = withBusy($('#t_nz', b), async () => { await N.nutzapEnable($('#t_nz', b).checked); toast(N.nutzapsOn() ? 'Nutzaps on' : 'Nutzaps off'); nostr(); });
@@ -230,7 +233,7 @@ export function nostrUI(x) {
         <pre class="armor sm">${esc(N.nwcString())}</pre>
         <div class="btnrow"><button class="btn primary" id="cp">Copy connection</button><button class="btn" id="sq">QR code</button></div>
         ${kv([['Allowance left', `<b>${esc(fmt(c.allowanceLeft, 'sat'))}</b>`], ['Allowance', esc(fmt(c.allowance, 'sat'))]])}
-        <form class="addm" id="al"><input id="av" class="field" inputmode="numeric" placeholder="New allowance in sats"><button class="btn">Set</button></form>
+        <form class="addm" id="al"><input id="av" class="field" inputmode="numeric" autocomplete="off" placeholder="New allowance in sats"><button class="btn">Set</button></form>
         <button class="btn wide danger" id="rv">Revoke and create new connection</button>` : ''}`, (b) => {
       $('#t_nwc', b).onchange = (e) => { S.nwc.enabled = e.target.checked; if (S.nwc.enabled && !S.nwc.conn) N.nwcNewConnection(); save(); N.startAll(); nwc(); };
       if (!(S.nwc.enabled && c)) return;

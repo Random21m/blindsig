@@ -24,7 +24,8 @@ function showBar(hard) {
 // unregister the worker BEFORE dropping caches so an offline tap never bricks the app shell
 async function clearShell() {
   try {
-    const probe = await fetch('./index.html?t=' + Date.now(), { cache: 'reload' });
+    // version.json is never in the worker's cache (index.html is, so it would answer even offline)
+    const probe = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
     if (!probe.ok) return;
   } catch { return; }
   try { await reg?.unregister(); } catch {}

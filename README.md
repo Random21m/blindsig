@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.26.1-72d99b?style=flat-square&labelColor=161512" alt="version 1.26.1">
+  <img src="https://img.shields.io/badge/version-1.26.3-72d99b?style=flat-square&labelColor=161512" alt="version 1.26.3">
   <img src="https://img.shields.io/badge/cashu--ts-4.14-72d99b?style=flat-square&labelColor=161512" alt="cashu-ts 4.14">
   <img src="https://img.shields.io/badge/PWA-installable-f2b763?style=flat-square&labelColor=161512" alt="installable PWA">
   <img src="https://img.shields.io/badge/languages-14-efe9dd?style=flat-square&labelColor=161512" alt="14 languages">
@@ -188,7 +188,7 @@ Green, white, amber and burnt orange, all on the same soft charcoal background. 
 - Confirm big sends: with the PIN lock on, ask for the PIN (or Face ID) before sending more than an amount you pick
 - Decoy PIN: a second PIN that opens a separate, small wallet instead of your real one, for when someone forces you to unlock. Put a little in it so it looks real; removing it moves its ecash back
 - A reminder to make a backup file once the wallet holds money, repeated monthly until you do
-- Data stays in this browser's IndexedDB, and only one tab can run the wallet at a time, so two tabs can't spend the same ecash
+- Data stays in this browser (IndexedDB), and only one tab can run the wallet at a time, so two tabs can't spend the same ecash
 - Spent-proof cleanup, keyset counters, export and new-seed tools for when something looks off
 
 **Everywhere**

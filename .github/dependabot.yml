@@ -34,3 +34,17 @@ updates:
           - "@scure/*"
           - "@gandlaf21/*"
         update-types: [minor, patch]
+  # the actions used in .github/workflows, one pull request a month
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+      time: "09:00"
+      timezone: America/Chicago
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns:
+          - "*"

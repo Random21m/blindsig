@@ -4,6 +4,11 @@
  * - Natural British female neural voice (en-GB-SoniaNeural, un-warped, broadcast leveled)
  * - Uses ONLY a fresh ephemeral throwaway demo wallet (never real funds or keys)
  * - Outputs: docs/blindsig-tour.mp4 + docs/youtube-thumbnail.png
+ * - Needs ffmpeg/ffprobe on PATH and two packages that are NOT in package.json (install them
+ *   somewhere, then point at them if they aren't resolvable from this repo):
+ *     MSEDGE_TTS_MODULE   path or name of msedge-tts      (default: "msedge-tts")
+ *     PLAYWRIGHT_CORE     path or name of playwright-core (default: "playwright-core")
+ *   CHROME_BIN (optional) overrides the Chromium binary Playwright launches.
  */
 import fs from "node:fs";
 import http from "node:http";
@@ -11,22 +16,27 @@ import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { createRequire } from "node:module";
 
-const require = createRequire(import.meta.url);
-const { MsEdgeTTS, OUTPUT_FORMAT } = require("/home/random/Projects/blindsig-video/node_modules/msedge-tts");
-const { chromium } = require("/home/random/Projects/dryrun/node_modules/playwright-core");
-
 const ROOT = path.resolve(import.meta.dirname, "..");
 const DOCS = path.join(ROOT, "docs");
-const TMP = path.join(DOCS, "video-tmp");
+// scratch space lives outside docs/ (so nothing half-made gets published); .video-tmp/ is gitignored
+const TMP = path.join(ROOT, ".video-tmp");
 const OUT_MP4 = path.join(DOCS, "blindsig-tour.mp4");
 const OUT_THUMB = path.join(DOCS, "youtube-thumbnail.png");
-const CHROME_BIN = "/home/random/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome";
+const CHROME_BIN = process.env.CHROME_BIN || undefined; // undefined: Playwright's own Chromium
+
+// resolved from this repo, or from the paths given in the environment (see the header)
+const require = createRequire(path.join(ROOT, "package.json"));
+const { MsEdgeTTS, OUTPUT_FORMAT } = require(process.env.MSEDGE_TTS_MODULE || "msedge-tts");
+const { chromium } = require(process.env.PLAYWRIGHT_CORE || "playwright-core");
 
 fs.mkdirSync(TMP, { recursive: true });
 
-const FONT = fs.existsSync("/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Bold.ttf")
-  ? "/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Bold.ttf"
-  : "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf";
+const FONT_CANDIDATES = [
+  "/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Bold.ttf",
+  "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
+];
+const FONT = FONT_CANDIDATES.find((f) => fs.existsSync(f));
+if (!FONT) throw new Error(`no monospace bold font found (tried: ${FONT_CANDIDATES.join(", ")})`);
 
 const VOICE = "en-GB-SoniaNeural";
 
@@ -307,7 +317,7 @@ async function recordClips(baseUrl, durationsNeeded) {
 
     const startRec = Date.now();
     if (duringFn) {
-      try { await duringFn(page, recSec); } catch (_) {}
+      try { await duringFn(page, recSec); } catch (err) { console.warn(`  warning: [${key}] interaction failed: ${err.message}`); }
     }
     const elapsed = (Date.now() - startRec) / 1000;
     const remain = recSec - elapsed;
@@ -510,7 +520,7 @@ async function main() {
   }
 
   const listTxt = path.join(TMP, "concat.txt");
-  fs.writeFileSync(listTxt, segFiles.map((f) => `file '${f}'`).join("\n") + "\n");
+  fs.writeFileSync(listTxt, segFiles.map((f) => `file '${f.replace(/'/g, "'\\''")}'`).join("\n") + "\n");
   const rawJoin = path.join(TMP, "joined.mp4");
   execFileSync("ffmpeg", [
     "-hide_banner", "-loglevel", "error",
