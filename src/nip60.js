@@ -50,6 +50,8 @@ async function fetchLive(sg) {
   // the same empty list, and publishing a fresh wallet event then would replace another app's wallet.
   // Every relay has to have answered, not just one: the wallet event may sit on a slow or auth-gated relay while
   // a newly added one is simply empty, and a fresh event would then replace the other app's wallet everywhere.
+  // a token or delete query nobody answered looks like "nothing there", and would make everything get republished
+  if (rt.answered === 0 || rd.answered === 0) throw new Error('not every relay answered, try again when you are online');
   if (!wal.length && rw.answered < rw.total) throw new Error('not every relay answered, try again when you are online');
   const gone = new Set();
   for (const ev of del) for (const t of ev.tags) if (t[0] === 'e' && t[1]) gone.add(t[1]);
@@ -129,8 +131,9 @@ export function sync() {
   if (!W.enabled) return Promise.resolve(null);
   if (opLock) return opLock;
   const gen = signerGen;
-  opLock = doSync(gen).finally(() => { opLock = null; });
-  return opLock;
+  const p = doSync(gen).finally(() => { if (opLock === p) opLock = null; }); // a stale run must not clear a newer lock
+  opLock = p;
+  return p;
 }
 async function doSync(gen) {
   const sg = await N.signer();
@@ -224,14 +227,15 @@ export function push() {
   const dirty = [...new Set([...localKeys(), ...Object.keys(W.events)])].filter((key) => { const [u, n] = split(key); return W.sig[key] !== fingerprint(getProofs(u, n)); });
   if (!dirty.length) return null;
   const gen = signerGen;
-  opLock = (async () => {
+  const p = (async () => {
     const sg = await N.signer();
     for (const key of dirty) {
       if (gen !== signerGen) return;
       await publishKey(sg, key, W.events[key] || [], gen);
     }
-  })().catch((e) => { W.lastError = e.message || String(e); save(); }).finally(() => { opLock = null; });
-  return opLock;
+  })().catch((e) => { W.lastError = e.message || String(e); save(); }).finally(() => { if (opLock === p) opLock = null; });
+  opLock = p;
+  return p;
 }
 
 /* ---------------- on / off ---------------- */

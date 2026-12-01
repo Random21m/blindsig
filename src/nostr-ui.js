@@ -242,7 +242,7 @@ export function nostrUI(x) {
       if (!(S.nwc.enabled && c)) return;
       $('#cp', b).onclick = () => copy(N.nwcString(), 'Connection copied. Treat it like a password.');
       $('#sq', b).onclick = () => qrInto($('#nq', b), N.nwcString());
-      $('#al', b).onsubmit = async (e) => { e.preventDefault(); const v = parseInt($('#av', b).value, 10); if (v >= 0 && (v <= c.allowance || await L.authorize('Raise the spending allowance'))) { c.allowance = v; c.allowanceLeft = v; save(); nwc(); } };
+      $('#al', b).onsubmit = async (e) => { e.preventDefault(); const v = parseInt($('#av', b).value, 10); if (v >= 0 && (v <= c.allowanceLeft || await L.authorize('Raise the spending allowance'))) { c.allowance = v; c.allowanceLeft = v; save(); nwc(); } };
       $('#rv', b).onclick = async () => { if (!(await L.authorize('Create a new connection'))) return; N.nwcNewConnection(c.allowance); N.startAll(); toast('New connection created. The old one stops working.'); nwc(); };
     }, { back: x.settingsSheet });
   }

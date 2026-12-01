@@ -18,9 +18,11 @@ async function resolver(question) {
     questions: [{ type: question.getTypeName(), name: question.name.replace(/\.$/, '') || '.', class: 'IN' }],
     additionals: [{ type: 'OPT', name: '.', udpPayloadSize: 4096, flags: packet.DNSSEC_OK }],
   });
-  const r = await fetch(DOH, { method: 'POST', headers: { 'content-type': 'application/dns-message', accept: 'application/dns-message' }, body: q, cache: 'no-store', referrerPolicy: 'no-referrer' });
+  const r = await fetch(DOH, { method: 'POST', headers: { 'content-type': 'application/dns-message', accept: 'application/dns-message' }, body: q, cache: 'no-store', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(15000) });
   if (!r.ok) throw new Error('DNS lookup failed (' + r.status + ')');
-  return Buffer.from(await r.arrayBuffer());
+  const buf = await r.arrayBuffer();
+  if (buf.byteLength > 1 << 20) throw new Error('DNS answer too large');
+  return Buffer.from(buf);
 }
 
 const txtOf = (rec) => {

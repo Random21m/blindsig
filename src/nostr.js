@@ -422,7 +422,7 @@ export async function npcSync() {
   npcBusy = true;
   let added = 0;
   try {
-    let offset = 0, totalQ = 0, latest = 0;
+    let offset = 0, totalQ = 0, latest = 0, pages = 0;
     do {
       const q = new URLSearchParams({ limit: '50', offset: String(offset) });
       if (S.npc.lastCheck) q.set('since', String(Math.max(0, S.npc.lastCheck - 1)));
@@ -442,7 +442,7 @@ export async function npcSync() {
         if (S.npc.auto && trusted && mintOf(mint)) { const st = await C.checkInvoice(h).catch(() => 'pending'); if (st === 'done') emit('received', h); }
       }
       if (!page.length) break;
-    } while (offset < totalQ);
+    } while (offset < totalQ && ++pages < 40); // the server sets totalQ: never loop on its word alone
     if (latest) { S.npc.lastCheck = latest; save(); }
   } finally { npcBusy = false; }
   return added;
@@ -933,7 +933,7 @@ export function startAll() {
   hooks.forEach((h) => { try { h.start(); } catch {} });
   if (S.pr.enabled) startInbox(); else stopInbox();
   if (S.nwc.enabled) startNwc(); else stopNwc();
-  startNutzaps();
+  startNutzaps().catch(() => {});
   clearInterval(npcTimer);
   if (S.npc.enabled) { npcSync().catch(() => {}); npcConnect(); npcTimer = setInterval(() => { if (!document.hidden) npcSync().catch(() => {}); }, 120000); }
   else npcDisconnect();

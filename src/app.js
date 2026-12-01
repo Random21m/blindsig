@@ -1498,7 +1498,7 @@ function addNote(b, h, before) {
 }
 /* ================= value then, and monthly summary ================= */
 const amountOf = (h) => (h.live ? h.received || 0 : h.amount || 0);
-const fiatMoney = (v, cur) => v.toLocaleString('en-US', { style: 'currency', currency: cur, maximumFractionDigits: Math.abs(v) < 1 ? 4 : 2 });
+const fiatMoney = (v, cur) => { const o = { maximumFractionDigits: Math.abs(v) < 1 ? 4 : 2 }; try { return v.toLocaleString('en-US', { ...o, style: 'currency', currency: cur }); } catch { return `${v.toLocaleString('en-US', o)} ${String(cur || '').slice(0, 8)}`; } }; // a backup can carry a currency code the browser doesn't know
 // what this entry was worth when it happened, in the currency of that moment: { v, cur, est }
 function valueThen(h) {
   if (!h.fx || (h.unit || 'sat') !== 'sat') return null;
@@ -1579,11 +1579,11 @@ function summarySheet(k) {
     const csv = $('#smCsv', b);
     csv.onclick = withBusy(csv, async () => {
       if (st.fiat) await fillFx(S.history.filter((h) => h.amount || h.received));
-      const q = (v) => { let x = String(v ?? ''); if (/^[=+\-@\t\r]/.test(x) && !/^-?\d+(\.\d+)?$/.test(x)) x = "'" + x; return /[",\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
+      const q = (v) => { let x = String(v ?? ''); if (/^[=+\-@\t\r]/.test(x) && !/^-?\d+(\.\d+)?$/.test(x)) x = "'" + x; return /[",\r\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
       const rows = [['date', 'type', 'via', 'status', 'amount', 'unit', 'fee', 'value_then', 'currency', 'estimated', 'mint', 'memo', 'note']];
       for (const h of [...S.history].reverse()) {
         const [verb, via] = kindOf(h), then = valueThen(h);
-        rows.push([new Date(h.ts).toISOString(), verb.toLowerCase(), via.toLowerCase(), h.live ? 'live' : h.status, amountOf(h), h.unit || 'sat', h.fee || 0, then ? then.v.toFixed(2) : '', then ? then.cur : '', then?.est ? 'yes' : '', h.mint || '', h.memo || '', h.note || '']);
+        rows.push([new Date(h.ts).toISOString(), verb.toLowerCase(), via.toLowerCase(), h.live ? 'live' : h.status, amountOf(h), h.unit || 'sat', h.fee || 0, then ? then.v.toFixed(Math.abs(then.v) < 1 ? 4 : 2) : '', then ? then.cur : '', then?.est ? 'yes' : '', h.mint || '', h.memo || '', h.note || '']);
       }
       if (await saveFile(rows.map((r) => r.map(q).join(',')).join('\n') + '\n', `blindsig-history-${new Date().toISOString().slice(0, 10)}.csv`, 'text/csv')) toast('History exported');
     });
@@ -2455,7 +2455,7 @@ async function nfcRead(cb, { quiet, any } = {}) {
       let first = '';
       for (const rec of ev.message.records) {
         let txt = '';
-        if (rec.recordType === 'text' || rec.recordType === 'url' || rec.recordType === 'absolute-url') txt = new TextDecoder(rec.encoding || 'utf-8').decode(rec.data);
+        if (rec.recordType === 'text' || rec.recordType === 'url' || rec.recordType === 'absolute-url') txt = (() => { try { return new TextDecoder(rec.encoding || 'utf-8').decode(rec.data); } catch { return new TextDecoder().decode(rec.data); } })();
         else if (rec.recordType === 'mime') { try { txt = C.getEncodedToken(getDecodedTokenBinary(new Uint8Array(rec.data.buffer, rec.data.byteOffset, rec.data.byteLength))); } catch {} }
         const m = txt.match(/cashu[AB][A-Za-z0-9_\-=+/]+/);
         if (m) { ctrl.abort(); FX.buzz('received'); cb(m[0]); return; }
@@ -2471,13 +2471,18 @@ async function nfcRead(cb, { quiet, any } = {}) {
 /* ================= scanner ================= */
 let stream = null, raf = 0, onScan = null, urDec = null, urParts = 0;
 let scanNfc = null, scanFocus = null, scanInert = null;
+let scanSeq = 0; // a newer start, or a stop, cancels an older start that is still waiting for the camera
 async function startScan(cb) {
   stopScan();
+  const my = ++scanSeq;
   onScan = cb; urDec = null; urParts = 0;
   $('#scanNfc').hidden = !hasNfc();
   const sc = $('#scanner'), v = $('video', sc);
-  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false }); }
-  catch { stopScan(); toast('Camera unavailable. Paste instead.', 'warn'); return; }
+  let cam;
+  try { cam = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false }); }
+  catch { if (my === scanSeq) { stopScan(); toast('Camera unavailable. Paste instead.', 'warn'); } return; }
+  if (my !== scanSeq) { cam.getTracks().forEach((t) => t.stop()); return; } // closed or restarted while the permission prompt was up
+  stream = cam;
   // Android: tapping an NFC card works too while the scanner is open (started only after camera succeeds)
   if (hasNfc()) nfcRead((t) => { const f = onScan; stopScan(); f && f(t); }, { quiet: true, any: true }).then((c) => { if (onScan && stream) scanNfc = c; else c?.abort(); });
   const app = $('.app'), sh = $('#sheet');
@@ -2523,6 +2528,7 @@ async function startScan(cb) {
   raf = requestAnimationFrame(loop);
 }
 function stopScan() {
+  scanSeq++;
   cancelAnimationFrame(raf); onScan = null;
   try { scanNfc?.abort(); } catch {} scanNfc = null;
   stream?.getTracks().forEach((t) => t.stop()); stream = null;
