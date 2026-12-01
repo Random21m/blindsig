@@ -1155,5 +1155,7 @@
 "not every relay answered, try again when you are online",
 "the signer was changed, try again",
 "locked send could not be recovered",
-"Gray"
+"Gray",
+"Backspace",
+"Couldn’t erase the wallet. Close other tabs and try again."
 ]

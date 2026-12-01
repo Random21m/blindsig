@@ -475,3 +475,9 @@ test('settleAll: payments in flight are always checked, even behind many other p
   try { await C.settleAll({ invoices: false, sent: false }); } finally { C._wallets.delete(`${MINT}|sat|main`); }
   assert.deepEqual(checked, ['melt']);
 });
+
+test('LNURL: local and LAN names are refused, even with a trailing dot', async () => {
+  for (const h of ['localhost', 'localhost.', 'printer.local.', 'app.localhost.', '10.0.0.1', 'x.internal.']) {
+    await assert.rejects(() => C.lnurlResolve(`lnurlp://${h}/pay`), /invalid LNURL address/, h);
+  }
+});

@@ -368,7 +368,9 @@ export async function wipeStore() {
   while (writing) await writing;
   try { localStorage.removeItem(KEY); localStorage.removeItem(KEY + '.lock'); localStorage.removeItem(REVKEY); } catch {}
   env = null; key = null; lockedRaw = null;
-  if (db) await new Promise((res) => { const tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').delete('state'); tx.oncomplete = res; tx.onerror = res; });
+  // true only when the stored copy is really gone: otherwise the next start would bring the "wiped" wallet back
+  if (db) return (await idbDel('state')) || (await idbDel('state'));
+  return true;
 }
 export const storageKind = () => (db ? 'IndexedDB' : 'localStorage');
 export const set = () => S.settings;
@@ -437,9 +439,21 @@ export function fmtParts(n, unit = S.unit) {
 export const unitLabel = (u) => (u === 'sat' ? (S.settings.btcSymbol ? '₿' : 'sat') : u.toUpperCase());
 // parse user-typed amount into the unit's base integer (sats, cents)
 export const toBase = (txt, unit = S.unit) => {
-  const v = parseFloat(String(txt).replace(decimals(unit) > 0 ? /,/g : /(?!)/g, '.').replace(/[^0-9.]/g, ''));
+  const d = decimals(unit);
+  let x = String(txt);
+  if (/\d[eE][+-]?\d/.test(x)) return 0; // 1e3 is not an amount
+  x = x.replace(/[^0-9.,]/g, '');
+  const dot = x.lastIndexOf('.'), com = x.lastIndexOf(',');
+  if (dot >= 0 && com >= 0) { // both present: the one that comes last is the decimal point, the other groups thousands
+    const at = Math.max(dot, com);
+    x = x.slice(0, at).replace(/[.,]/g, '') + '.' + x.slice(at + 1).replace(/[.,]/g, '');
+  } else if (com >= 0) { // 12,50 is a decimal comma, 1,234 and 1,234,567 are thousands
+    x = d === 0 || x.split(',').length > 2 || /,\d{3}$/.test(x) ? x.replace(/,/g, '') : x.replace(',', '.');
+  } else if (x.split('.').length > 2) x = x.replace(/\./g, ''); // 1.234.567
+  const v = parseFloat(x);
   if (!isFinite(v) || v <= 0) return 0;
-  return Math.round(v * 10 ** decimals(unit));
+  if (d === 0 && !Number.isInteger(v)) return 0; // never round 1.5 sat up to 2
+  return Math.round(v * 10 ** d);
 };
 export const FIAT_CURRENCIES = ['USD', 'EUR', 'GBP', 'CAD', 'CHF', 'AUD', 'JPY', 'BRL', 'MXN', 'INR', 'ZAR', 'NZD', 'SEK', 'NOK', 'DKK', 'PLN', 'CZK', 'TRY', 'ARS', 'NGN'];
 export function fiatOf(sats) {

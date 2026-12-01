@@ -82,6 +82,8 @@ async function buildSigner(cfg) {
   if (cfg.signer === 'nip46' && cfg.bunker) {
     const bp = await parseBunkerInput(cfg.bunker.uri);
     if (!bp) throw new Error('invalid bunker URI');
+    bp.relays = (bp.relays || []).filter(isRelayUrl); // same relay rules as everywhere else
+    if (!bp.relays.length) throw new Error('invalid bunker URI');
     const bpool = new SimplePool();
     const bs = BunkerSigner.fromBunker(hexToBytes(cfg.bunker.clientSk), bp, { pool: bpool });
     const close = () => { try { bs.close?.(); } catch {} try { bpool.destroy?.(); } catch {} };
@@ -125,7 +127,7 @@ export async function setSigner(type, data) {
   } else if (type === 'nip46') {
     const uri = String(data || '').trim();
     const bp = await parseBunkerInput(uri);
-    if (!bp) throw new Error('invalid bunker URI');
+    if (!bp || !(bp.relays || []).some(isRelayUrl)) throw new Error('invalid bunker URI');
     nextBunker = { uri, clientSk: bytesToHex(generateSecretKey()) };
   } else if (type === 'nip07') {
     if (!window.nostr) throw new Error('no NIP-07 signing extension found');
@@ -233,7 +235,11 @@ async function handleMessage(msg) {
     return incoming(token, ours, payload);
   }
   const toks = (msg.match(/cashu[AB][A-Za-z0-9_\-=+/]+/g) || []);
-  for (const t of toks) await incoming(t, null, null);
+  // one message can carry many tokens: look at a few, and stop once there are too many unanswered rows
+  for (const t of toks.slice(0, 5)) {
+    if (S.history.filter((x) => x.kind === 'ecash-in' && x.status === 'pending').length >= 100) break;
+    await incoming(t, null, null);
+  }
 }
 function satisfies(req, t) {
   if (!req) return true;
@@ -422,7 +428,7 @@ export async function npcSync() {
   npcBusy = true;
   let added = 0;
   try {
-    let offset = 0, totalQ = 0, latest = 0;
+    let offset = 0, totalQ = 0, latest = 0, pages = 0;
     do {
       const q = new URLSearchParams({ limit: '50', offset: String(offset) });
       if (S.npc.lastCheck) q.set('since', String(Math.max(0, S.npc.lastCheck - 1)));
@@ -442,7 +448,7 @@ export async function npcSync() {
         if (S.npc.auto && trusted && mintOf(mint)) { const st = await C.checkInvoice(h).catch(() => 'pending'); if (st === 'done') emit('received', h); }
       }
       if (!page.length) break;
-    } while (offset < totalQ);
+    } while (offset < totalQ && ++pages < 40); // the server sets totalQ: never loop on its word alone
     if (latest) { S.npc.lastCheck = latest; save(); }
   } finally { npcBusy = false; }
   return added;
@@ -933,7 +939,7 @@ export function startAll() {
   hooks.forEach((h) => { try { h.start(); } catch {} });
   if (S.pr.enabled) startInbox(); else stopInbox();
   if (S.nwc.enabled) startNwc(); else stopNwc();
-  startNutzaps();
+  startNutzaps().catch(() => {});
   clearInterval(npcTimer);
   if (S.npc.enabled) { npcSync().catch(() => {}); npcConnect(); npcTimer = setInterval(() => { if (!document.hidden) npcSync().catch(() => {}); }, 120000); }
   else npcDisconnect();

@@ -19,11 +19,16 @@ export function detect() {
   const hit = LANGS.find(([c]) => n === c || n.startsWith(c + '-'));
   return hit ? hit[0] : 'en';
 }
+let langSeq = 0;
 export async function setLang(code) {
+  const my = ++langSeq;
   lang = LANGS.some(([c]) => c === code) ? code : 'en';
   dict = {}; pats = [];
   if (lang !== 'en') {
-    try { dict = await (await fetch(`i18n/${lang}.json`)).json(); } catch { dict = {}; }
+    let d;
+    try { d = await (await fetch(`i18n/${lang}.json`)).json(); } catch { d = {}; }
+    if (my !== langSeq) return; // the person picked another language while this one loaded
+    dict = d;
     // the language file couldn't be loaded (offline, first run): show English, with the matching lang and direction
     if (!Object.keys(dict).length) lang = 'en';
     pats = Object.keys(dict).filter((k) => k.includes('{0}')).sort((a, b) => b.length - a.length).map((k) => {

@@ -14,8 +14,9 @@ function showBar(hard) {
   bar.onclick = async () => {
     if (bar.disabled) return;
     bar.disabled = true;
-    await flushSave();
-    if (hard) await clearShell();
+    // a failed save or cache clear must not leave the bar dead: still reload, which also picks up the new version
+    try { await flushSave(); } catch {}
+    try { if (hard) await clearShell(); } catch {}
     location.reload();
   };
   document.body.appendChild(bar);
