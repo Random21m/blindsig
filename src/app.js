@@ -1358,7 +1358,7 @@ function giftSheet(amount = 0, msg = '') {
     <label class="lbl" for="gm">Message</label><input id="gm" class="field" maxlength="60" placeholder="Happy holidays!" autocomplete="off" dir="auto" value="${esc(isGiftMemo(msg) ? '' : msg)}">
     <label class="lbl" for="gf">From</label><input id="gf" class="field" maxlength="24" placeholder="Your name (optional)" autocomplete="off" dir="auto">
     <button class="btn primary wide" id="gmk">Create gift card</button>`, (b) => {
-    if (amount) { $('#gamt', b).value = String(isFiatUnit(S.unit) ? amount / 100 : amount); $('#gamt', b).dispatchEvent(new Event('input')); }
+    if (amount) { $('#gamt', b).value = String(amount / 10 ** decimals(S.unit)); $('#gamt', b).dispatchEvent(new Event('input')); }
     const go = $('#gmk', b);
     go.onclick = withBusy(go, async () => {
       const a = readAmt(b, 'gamt'); if (!a) return nope('Enter an amount.');
@@ -1560,7 +1560,7 @@ function summarySheet(k) {
     const csv = $('#smCsv', b);
     csv.onclick = withBusy(csv, async () => {
       if (st.fiat) await fillFx(S.history.filter((h) => h.amount || h.received));
-      const q = (v) => { const x = String(v ?? ''); return /[",\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
+      const q = (v) => { let x = String(v ?? ''); if (/^[=+\-@\t\r]/.test(x) && !/^-?\d+(\.\d+)?$/.test(x)) x = "'" + x; return /[",\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
       const rows = [['date', 'type', 'via', 'status', 'amount', 'unit', 'fee', 'value_then', 'currency', 'estimated', 'mint', 'memo', 'note']];
       for (const h of [...S.history].reverse()) {
         const [verb, via] = kindOf(h), then = valueThen(h);
@@ -1671,7 +1671,7 @@ function mintDetails(url, back) {
   const i = m.info || {};
   const iconUrl = safeUrl(i.icon_url);
   const audUrl = safeUrl(st.auditorUrl);
-  const balances = (m.units || ['sat']).map((u) => [unitLabel(u), esc(fmt(bal(url, u), u))]);
+  const balances = (m.units || ['sat']).map((u) => [esc(unitLabel(u)), esc(fmt(bal(url, u), u))]);
   sheet('Mint details', `
     <div class="mhead">${iconUrl ? `<img src="${esc(iconUrl)}" alt="">` : ''}<div><b data-notr>${esc(m.name || host(url))}</b><small data-notr>${esc(host(url))}</small></div></div>
     ${i.motd ? `<p class="warn" dir="auto">${esc(I18N.t('Message from the mint: {0}').replace('{0}', i.motd))}</p>` : ''}

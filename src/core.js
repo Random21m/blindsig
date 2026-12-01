@@ -455,7 +455,7 @@ export function decodeEmoji(text) {
 export const hasEmojiToken = (t) => /[\uFE00-\uFE0F]|\uDB40[\uDD00-\uDDEF]/.test(t);
 export function parseToken(str) {
   if (hasEmojiToken(str)) { const d = decodeEmoji(str); if (/^cashu/i.test(d)) str = d; }
-  str = str.trim().replace(/^web\+cashu:\/\//i, '').replace(/^cashu:\/\//i, '').replace(/^cashu:/i, '');
+  str = str.trim().replace(/^web\+cashu:(\/\/)?/i, '').replace(/^cashu:\/\//i, '').replace(/^cashu:/i, '');
   const meta = getTokenMetadata(str);
   return { str, mint: normUrl(meta.mint), unit: meta.unit || 'sat', amount: meta.amount.toNumber(), memo: meta.memo };
 }
