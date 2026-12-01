@@ -2460,11 +2460,11 @@ async function nfcRead(cb, { quiet, any } = {}) {
 }
 
 /* ================= scanner ================= */
-let stream = null, raf = 0, onScan = null, urDec = null;
+let stream = null, raf = 0, onScan = null, urDec = null, urParts = 0;
 let scanNfc = null, scanFocus = null, scanInert = null;
 async function startScan(cb) {
   stopScan();
-  onScan = cb; urDec = null;
+  onScan = cb; urDec = null; urParts = 0;
   $('#scanNfc').hidden = !hasNfc();
   const sc = $('#scanner'), v = $('video', sc);
   try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false }); }
@@ -2496,6 +2496,8 @@ async function startScan(cb) {
     } catch {}
     if (!txt) return;
     if (/^ur:/i.test(txt)) {
+      // an animated code is a few dozen small parts: refuse anything that would grow without limit
+      if (txt.length > 3000 || ++urParts > 2500) { urDec = null; urParts = 0; $('#scanProg').textContent = 'Code too large'; return; }
       urDec = urDec || new URDecoder();
       try { urDec.receivePart(txt.toLowerCase()); } catch {}
       $('#scanProg').textContent = `Animated code · ${Math.round(urDec.estimatedPercentComplete() * 100)}%`;

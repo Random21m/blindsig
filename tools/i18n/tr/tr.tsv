@@ -1150,3 +1150,7 @@
 1149	Kilit zamanı gelecekte olmalı
 1150	Geri alınamayan para üstü
 1151	Bazı ödemeler mint ile hâlâ işleniyor. Birkaç dakika sonra tekrar deneyin.
+1152	Kod çok büyük
+1153	Tüm relay’ler yanıt vermedi, çevrimiçi olunca tekrar deneyin
+1154	İmzalayıcı değiştirildi, tekrar deneyin
+1155	Kilitli gönderim kurtarılamadı

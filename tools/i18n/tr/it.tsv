@@ -1150,3 +1150,7 @@
 1149	L’ora di blocco deve essere nel futuro
 1150	Resto non recuperato
 1151	Alcuni pagamenti sono ancora in corso di elaborazione con il mint. Riprova tra qualche minuto.
+1152	Codice troppo grande
+1153	Non tutti i relay hanno risposto, riprova quando sei online
+1154	Il firmatario è stato cambiato, riprova
+1155	Non è stato possibile recuperare l’invio bloccato

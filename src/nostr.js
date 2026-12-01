@@ -822,7 +822,7 @@ export async function nutzapEnable(on) {
 // keep the published mint list in step with ours
 export async function nutzapRefreshInfo() { if (NZ.enabled) await publishNutzapInfo(true); }
 let nzSub = null, nzGen = 0;
-export function stopNutzaps() { nzGen++; try { nzSub?.close(); } catch {} nzSub = null; }
+export function stopNutzaps() { nzGen++; try { nzSub?.close(); } catch {} nzSub = null; nzQueue.length = 0; }
 export async function startNutzaps() {
   stopNutzaps();
   const gen = nzGen;
@@ -833,7 +833,7 @@ export async function startNutzaps() {
   const hash = JSON.stringify([relays(), S.mints.map((m) => m.url), N.signer, N.bunker?.uri || '']);
   if (NZ.pubHash !== hash) { publishNutzapInfo(true).then(() => { NZ.pubHash = hash; save(); }).catch(() => {}); }
   nzSub = pool.subscribeMany(relays(), { kinds: [9321], '#p': [pk], since: Math.max(0, (NZ.since || now()) - 86400) }, {
-    onevent: (ev) => { redeemNutzap(ev).catch((e) => console.error('nutzap', e)); },
+    onevent: (ev) => { queueNutzap(ev); },
   });
 }
 const nzBusy = new Set();
@@ -941,5 +941,20 @@ export function startAll() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.npc.enabled && !stopped) npcSync().catch(() => {}); });
 export { fmt, host, getTokenMetadata };
 
+// Nutzap redeems run a few at a time: a flood of junk events (anyone can publish kind 9321 naming your mint) must not
+// turn into a flood of simultaneous swap attempts.
+const NZ_PARALLEL = 3, NZ_QUEUE_MAX = 200;
+let nzActive = 0; const nzQueue = [];
+export function queueNutzap(ev) {
+  if (nzQueue.length >= NZ_QUEUE_MAX) return; // dropped events come back from the relay at the next start (they are not marked seen)
+  nzQueue.push(ev); pumpNutzaps();
+}
+function pumpNutzaps() {
+  while (nzActive < NZ_PARALLEL && nzQueue.length) {
+    const ev = nzQueue.shift(); nzActive++;
+    redeemNutzap(ev).catch((e) => console.error('nutzap', e)).finally(() => { nzActive--; pumpNutzaps(); });
+  }
+}
+export const _nutzapLoad = () => ({ active: nzActive, queued: nzQueue.length }); // for tests
 // a different signer is a different identity: listen for its nutzaps and publish its info
 on('signer', () => { startNutzaps().catch(() => {}); });
