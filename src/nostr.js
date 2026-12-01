@@ -82,6 +82,8 @@ async function buildSigner(cfg) {
   if (cfg.signer === 'nip46' && cfg.bunker) {
     const bp = await parseBunkerInput(cfg.bunker.uri);
     if (!bp) throw new Error('invalid bunker URI');
+    bp.relays = (bp.relays || []).filter(isRelayUrl); // same relay rules as everywhere else
+    if (!bp.relays.length) throw new Error('invalid bunker URI');
     const bpool = new SimplePool();
     const bs = BunkerSigner.fromBunker(hexToBytes(cfg.bunker.clientSk), bp, { pool: bpool });
     const close = () => { try { bs.close?.(); } catch {} try { bpool.destroy?.(); } catch {} };
@@ -125,7 +127,7 @@ export async function setSigner(type, data) {
   } else if (type === 'nip46') {
     const uri = String(data || '').trim();
     const bp = await parseBunkerInput(uri);
-    if (!bp) throw new Error('invalid bunker URI');
+    if (!bp || !(bp.relays || []).some(isRelayUrl)) throw new Error('invalid bunker URI');
     nextBunker = { uri, clientSk: bytesToHex(generateSecretKey()) };
   } else if (type === 'nip07') {
     if (!window.nostr) throw new Error('no NIP-07 signing extension found');
@@ -233,7 +235,11 @@ async function handleMessage(msg) {
     return incoming(token, ours, payload);
   }
   const toks = (msg.match(/cashu[AB][A-Za-z0-9_\-=+/]+/g) || []);
-  for (const t of toks) await incoming(t, null, null);
+  // one message can carry many tokens: look at a few, and stop once there are too many unanswered rows
+  for (const t of toks.slice(0, 5)) {
+    if (S.history.filter((x) => x.kind === 'ecash-in' && x.status === 'pending').length >= 100) break;
+    await incoming(t, null, null);
+  }
 }
 function satisfies(req, t) {
   if (!req) return true;

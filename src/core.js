@@ -1072,6 +1072,7 @@ export async function payInvoice(q, memo, url = S.active, unit = S.unit, method 
     await flushSave(true);
     return { w, send, h, spentInputSum };
   });
+  let sent = false; // set just before the mint can see the melt
   try {
     let res;
     try {
@@ -1081,6 +1082,7 @@ export async function payInvoice(q, memo, url = S.active, unit = S.unit, method 
       h.changeOut = preview.outputData.map((o) => OutputData.serialize(o));
       // if the change outputs can't be saved, don't let the mint see the melt: the change could never be recovered
       if (!(await flushSave(true))) throw new Error('Could not save the wallet on this device, so nothing was sent to the mint. Free up some storage and try again.');
+      sent = true;
       res = await w.completeMelt(preview, undefined, method === 'onchain' ? { extraPayload: { fee_index: feeIndex ?? q.fee_options[0].fee_index } } : undefined);
     } finally { busy.delete(h.id); }
     if (res.quote.state === 'PAID' || (method === 'onchain' && res.quote.outpoint)) {
@@ -1096,6 +1098,12 @@ export async function payInvoice(q, memo, url = S.active, unit = S.unit, method 
     }
     save();
   } catch (e) {
+    if (!sent && h.status === 'pending') {
+      // it failed before the mint was ever asked: give the ecash back now, without needing the network,
+      // instead of reporting a payment "in flight" that was never sent
+      addProofs(url, send, unit); delete h.inflight; delete h.changeOut; h.status = 'failed'; save();
+      throw e;
+    }
     await settleMelt(h).catch(() => {});
     if (h.status === 'failed') throw e;
   }
@@ -1376,17 +1384,26 @@ export async function restoreMint(url, mnemonic = S.mnemonic, log = () => {}) {
 }
 // move every balance onto fresh outputs (used after generating a new seed)
 export async function rekeyAll(log = () => {}) {
+  let firstErr = null;
   for (const m of S.mints) for (const unit of m.units || ['sat']) {
-    await withProofLock(m.url, unit, async () => {
-      const p = getProofs(m.url, unit); if (!p.length) return;
-      log(`re-keying ${fmt(sum(p), unit)} at ${host(m.url)}`);
-      const w = await walletFor(m.url, unit);
-      const note = outputNote(m.url, unit);
-      const fresh = await note.run((cb) => w.receive(p, { onCountersReserved: cb }));
-      note.done(); replaceProofs(m.url, unit, p, fresh);
-      await flushSave();
-    });
+    // one unreachable mint must not strand the ecash at the others: carry on, then report the first failure
+    try {
+      await withProofLock(m.url, unit, async () => {
+        if (!getProofs(m.url, unit).length) return;
+        const w = await walletFor(m.url, unit);
+        // a note that is already spent would make the whole swap fail: drop those first, as tidy does
+        const g = await w.groupProofsByState(getProofs(m.url, unit));
+        if (g.spent.length) replaceProofs(m.url, unit, g.spent, []);
+        const p = g.unspent; if (!p.length) return;
+        log(`re-keying ${fmt(sum(p), unit)} at ${host(m.url)}`);
+        const note = outputNote(m.url, unit);
+        const fresh = await note.run((cb) => w.receive(p, { onCountersReserved: cb }));
+        note.done(); replaceProofs(m.url, unit, p, fresh);
+        await flushSave();
+      });
+    } catch (e) { firstErr = firstErr || e; log(`${host(m.url)}: ${e?.message || e}`); }
   }
+  if (firstErr) throw firstErr;
 }
 export async function releasePending(getWallet = walletFor) {
   let n = 0;

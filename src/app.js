@@ -852,7 +852,9 @@ function sendSheet(tab = 'ecash', prefill = '') {
       FX.buzz('sent');
     };
     const setPay = (t, dis = false) => later(() => { pay.textContent = t; pay.disabled = dis; });
+    let gen = 0; // bumped on every edit: an answer that arrives after the text changed belongs to the old text
     ln.oninput = () => {
+      gen++;
       bipName = ''; terminal = false;
       const v = ln.value.trim().replace(/^lightning:/i, '');
       // a new target starts from scratch: a method left over from an offer or an on-chain address
@@ -893,7 +895,7 @@ function sendSheet(tab = 'ecash', prefill = '') {
       const mn = $('#mn', b); if (mn) mn.onclick = () => multinutSheet(invoice, a);
     };
     pay.onclick = withBusy(pay, async () => {
-      const v = ln.value.trim().replace(/^lightning:/i, '');
+      const v = ln.value.trim().replace(/^lightning:/i, ''), my = gen;
       if (isNpub(v)) return nutzapSheet(v);
       if (stage === 'offer' || stage === 'chain') {
         const kind = stage === 'offer' ? 'bolt12' : 'onchain';
@@ -903,10 +905,11 @@ function sendSheet(tab = 'ecash', prefill = '') {
         if (chainInfo?.sats && S.unit === 'sat') { const oa = $('#oamt', b); oa.value = String(chainInfo.sats); oa.dispatchEvent(new Event('input')); }
         stage = stage === 'offer' ? 'offeramt' : 'chainamt'; setPay('Get quote'); return;
       }
-      if (stage === 'offeramt') { method = 'bolt12'; quote = await C.quoteOffer(v, readAmt(b, 'oamt')); return showQuote(); }
+      if (stage === 'offeramt') { const q = await C.quoteOffer(v, readAmt(b, 'oamt')); if (my !== gen) return; method = 'bolt12'; quote = q; return showQuote(); }
       if (stage === 'chainamt') {
         const a = readAmt(b, 'oamt'); if (!a) return nope('Enter an amount.');
-        method = 'onchain'; quote = await C.quoteOnchain(chainInfo.address, a);
+        const q = await C.quoteOnchain(chainInfo.address, a); if (my !== gen) return;
+        method = 'onchain'; quote = q;
         const opts = quote.fee_options || [];
         feeIndex = opts[0]?.fee_index;
         x.innerHTML = kv([['To', `<code>${esc(chainInfo.address)}</code>`], ['Amount', esc(fmt(quote.amount.toNumber()))]])
@@ -936,11 +939,12 @@ function sendSheet(tab = 'ecash', prefill = '') {
         const h = await N.payRequest(req, a, terminal && !req.transport ? { deliver: toTerminal } : {});
         render(); done(h, 'Sent'); if (terminal) toast('Sent to the terminal. Check that it shows the payment.'); return;
       }
-      if (stage === 'invoice') { method = 'bolt11'; invoice = v.toLowerCase(); invoiceCheck(invoice); quote = await C.quoteInvoice(invoice); return showQuote(); }
+      if (stage === 'invoice') { const inv = v.toLowerCase(); invoiceCheck(inv); const q = await C.quoteInvoice(inv); if (my !== gen) return; method = 'bolt11'; invoice = inv; quote = q; return showQuote(); }
       if (stage === 'bip353') return useName(v);
       if (stage === 'lnurl') {
-        try { meta = await C.lnurlResolve(v); }
+        try { const m = await C.lnurlResolve(v); if (my !== gen) return; meta = m; }
         catch (e) {
+          if (my !== gen) return;
           // not a Lightning address: maybe it's a BIP-353 name without the ₿
           if (C.isAddress(v)) { try { return await useName('₿' + v); } catch {} }
           throw e;
@@ -956,14 +960,15 @@ function sendSheet(tab = 'ecash', prefill = '') {
       }
       if (stage === 'lnamt') {
         const a = readAmt(b, 'lamt'); if (!a) return nope('Enter an amount.');
-        invoice = await C.lnurlInvoice(meta, a, $('#cmt', b)?.value.trim());
-        method = 'bolt11'; quote = await C.quoteInvoice(invoice); return showQuote();
+        const inv = await C.lnurlInvoice(meta, a, $('#cmt', b)?.value.trim());
+        const q = await C.quoteInvoice(inv); if (my !== gen) return;
+        invoice = inv; method = 'bolt11'; quote = q; return showQuote();
       }
       if (stage === 'pay') {
         const qa = Number(quote?.amount?.toNumber?.() ?? quote?.amount ?? 0) + Number(quote?.fee_reserve?.toNumber?.() ?? quote?.fee_reserve ?? 0);
-        if (!(await bigOk(qa))) return;
+        if (!(await bigOk(qa)) || my !== gen) return;
         const h = await C.payInvoice(quote, label || undefined, S.active, S.unit, method, feeIndex);
-        const target = bipName || reusableTarget(ln.value.trim().replace(/^lightning:/i, ''));
+        const target = bipName || reusableTarget(v); // what was paid, not whatever the field holds now
         const known = target && S.contacts.find((c) => c.to.toLowerCase() === target.toLowerCase());
         if (known) { known.last = Date.now(); save(); }
         if (h.status === 'done') done(h, 'Paid', target && !known ? target : undefined); else { toast(method === 'onchain' ? 'Transaction submitted. It confirms on-chain.' : 'Payment in flight. It will settle.', 'warn'); render(); closeSheet(); }
@@ -1565,7 +1570,7 @@ function summarySheet(k) {
     const last = []; for (let i = 5; i >= 0; i--) { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - i); last.push(monthKey(d)); }
     const tots = last.map((m) => monthTotals(m)), max = Math.max(1, ...tots.map((x) => Math.max(x.in, x.out + x.fees)));
     $('#smBars', b).innerHTML = last.map((m, i) => `<button class="smb ${m === k ? 'on' : ''}" data-k="${m}" aria-label="${esc(monthName(m, true))}"><span class="bars"><i class="bi" style="height:${(tots[i].in / max) * 100}%"></i><i class="bo" style="height:${((tots[i].out + tots[i].fees) / max) * 100}%"></i></span><small>${esc(monthName(m))}</small></button>`).join('');
-    $$('.smb', b).forEach((x) => (x.onclick = () => { k = +x.dataset.k; $('#smMonth', b).value = String(k); draw(b); }));
+    $$('.smb', b).forEach((x) => (x.onclick = () => { k = +x.dataset.k; const sel = $('#smMonth', b); if (![...sel.options].some((o) => o.value === String(k))) sel.add(new Option(monthName(k, true), String(k))); sel.value = String(k); draw(b); }));
   };
   sheet('Summary', `<select id="smMonth" class="field" aria-label="Month">${months.slice(0, 36).map((m) => `<option value="${m}" ${m === k ? 'selected' : ''}>${esc(monthName(m, true))}</option>`).join('')}</select>
     <div id="smBody"></div>
@@ -1638,7 +1643,7 @@ function mintsSheet(first = false) {
   sheet(first ? 'Choose a mint' : 'Mints', `
     ${first ? `<p>${restoring ? 'Add the mints you used before. Each one is scanned for your ecash.' : 'A mint issues ecash against bitcoin it holds. You trust it with your funds, so start small.'}</p>` : ''}
     ${rows ? `<ul class="mints">${rows}</ul>` : ''}
-    <form id="add" class="addm"><input id="mu" class="field" placeholder="https://mint.url" inputmode="url" autocapitalize="off" spellcheck="false" autocomplete="off"><button class="btn primary" id="ab">Add</button></form>
+    <form id="add" class="addm"><input id="mu" class="field" aria-label="Mint" placeholder="https://mint.url" inputmode="url" autocapitalize="off" spellcheck="false" autocomplete="off"><button class="btn primary" id="ab">Add</button></form>
     ${sugg ? `<h3>Suggested mints</h3><ul class="sugs">${sugg}</ul>` : ''}
     ${restoring ? '<button class="btn wide" id="fnm">Find my mints on nostr</button>' : ''}
     <button class="btn wide" id="dsc">Discover mints</button>
@@ -1894,7 +1899,7 @@ const SECTIONS = {
     sheet('Backup & restore', `<h3>Seed phrase</h3><p class="dim">Your seed phrase restores your wallet. Keep it private.</p>
       <button class="btn wide" id="seed">Show seed phrase</button>
       <h3>Restore ecash</h3><p class="dim">Scan your mints for ecash made by a seed phrase: this wallet’s, or another one. Ecash found with another seed is moved into this wallet.</p>
-      <textarea id="other" rows="3" placeholder="Leave empty to use this wallet’s seed" spellcheck="false" autocapitalize="off"></textarea>
+      <textarea id="other" rows="3" aria-label="Leave empty to use this wallet’s seed" placeholder="Leave empty to use this wallet’s seed" spellcheck="false" autocapitalize="off"></textarea>
       <button class="btn wide" id="rst">Restore</button>
       <h3>Backup file</h3><p class="dim">One file with everything: seed phrase, ecash, history, notes and keys, locked with a password. Use it to move to a new phone, or from Safari to the Home Screen app.</p>
       <div class="btnrow"><button class="btn" id="bkc">Create backup file</button><button class="btn" id="bkr">Restore from file</button></div>
