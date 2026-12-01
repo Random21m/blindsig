@@ -353,7 +353,7 @@ function render() {
     .filter((h) => !q || q.split(/\s+/).every((w) => searchText(h).includes(w)));
   const shown = list.slice(0, logLimit);
   $('#moreHist').hidden = list.length <= logLimit;
-  $$('#logTabs button').forEach((b) => b.setAttribute('aria-selected', b.dataset.f === logFilter));
+  $$('#logTabs button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.f === logFilter));
   $('#hist').innerHTML = shown.map((h) => {
     const out = h.kind.endsWith('out');
     const [verb, via] = kindOf(h);
@@ -436,10 +436,10 @@ function closeSheet(fromPop) {
 addEventListener('popstate', () => { if (open) closeSheet(true); });
 addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (!$('#scanner').hidden) stopScan(); else closeSheet(); } });
 
-const seg = (items, which) => `<div class="seg" role="tablist">${items.map(([k, l]) => `<button role="tab" data-t="${k}" aria-selected="${k === which}">${l}</button>`).join('')}</div>`;
+const seg = (items, which) => `<div class="seg" role="group">${items.map(([k, l]) => `<button data-t="${k}" aria-pressed="${k === which}">${l}</button>`).join('')}</div>`;
 function bindSeg(b, onSwitch) {
   $$('.seg button', b).forEach((t) => (t.onclick = () => {
-    $$('.seg button', b).forEach((x) => x.setAttribute('aria-selected', x === t));
+    $$('.seg button', b).forEach((x) => x.setAttribute('aria-pressed', x === t));
     $$('.pane', b).forEach((p) => (p.hidden = p.dataset.p !== t.dataset.t));
     onSwitch && onSwitch(t.dataset.t);
   }));
