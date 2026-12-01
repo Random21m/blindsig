@@ -947,7 +947,8 @@ export async function payInvoice(q, memo, url = S.active, unit = S.unit, method 
       // async and on-chain melts only hand out change once the quote is paid
       const preview = await w.prepareMelt(method, q, send);
       h.changeOut = preview.outputData.map((o) => OutputData.serialize(o));
-      await flushSave(true);
+      // if the change outputs can't be saved, don't let the mint see the melt: the change could never be recovered
+      if (!(await flushSave(true))) throw new Error('Could not save the wallet on this device, so nothing was sent to the mint. Free up some storage and try again.');
       res = await w.completeMelt(preview, undefined, method === 'onchain' ? { extraPayload: { fee_index: feeIndex ?? q.fee_options[0].fee_index } } : undefined);
     } finally { busy.delete(h.id); }
     if (res.quote.state === 'PAID' || (method === 'onchain' && res.quote.outpoint)) {

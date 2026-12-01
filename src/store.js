@@ -338,6 +338,8 @@ function writeRaw(text, secret) {
     } catch { ls(); }
   });
 }
+// a tab that gave way to another one must never write again: it would overwrite the active tab's wallet
+export function freezeStore() { wiped = true; queued = false; }
 export async function wipeStore() {
   wiped = true; queued = false;
   while (writing) await writing;
@@ -412,7 +414,7 @@ export function fmtParts(n, unit = S.unit) {
 export const unitLabel = (u) => (u === 'sat' ? (S.settings.btcSymbol ? '₿' : 'sat') : u.toUpperCase());
 // parse user-typed amount into the unit's base integer (sats, cents)
 export const toBase = (txt, unit = S.unit) => {
-  const v = parseFloat(String(txt).replace(/[^0-9.]/g, ''));
+  const v = parseFloat(String(txt).replace(decimals(unit) > 0 ? /,/g : /(?!)/g, '.').replace(/[^0-9.]/g, ''));
   if (!isFinite(v) || v <= 0) return 0;
   return Math.round(v * 10 ** decimals(unit));
 };

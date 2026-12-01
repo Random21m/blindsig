@@ -10,7 +10,7 @@ import { decode as decodeBolt11 } from 'light-bolt11-decoder';
 import { UR, UREncoder, URDecoder } from '@gandlaf21/bc-ur';
 import {
   S, save, VERSION, DEFAULT_SETTINGS, getProofs, bal, total, sum, mintOf, mintLabel, host, esc, fmt, fmtParts, unitLabel,
-  toBase, isFiatUnit, decimals, fiatOf, FIAT_CURRENCIES, KEY, wipeStore, storageKind, pinOn, pinInfo, setPin, clearPin, setLockAfter, flushSave,
+  toBase, isFiatUnit, decimals, fiatOf, FIAT_CURRENCIES, KEY, wipeStore, freezeStore, storageKind, pinOn, pinInfo, setPin, clearPin, setLockAfter, flushSave,
   decoyOn, inDecoy, freshState, setDecoy, editDecoy, clearDecoy, isMainPin, isDecoyPin,
   encryptBackup, decryptBackup, replaceState, changedSettings, resetSettings,
 } from './store.js';
@@ -127,7 +127,7 @@ function bindKeypads(b) {
     };
   });
   $$('.amt input', b).forEach((i) => i.addEventListener('input', () => {
-    if (!st.keypad) i.value = i.value.replace(decimals(i.dataset.unit) > 0 ? /[^0-9.]/g : /\D/g, '');
+    if (!st.keypad) i.value = i.value.replace(decimals(i.dataset.unit) > 0 ? /,/g : /(?!)/g, '.').replace(decimals(i.dataset.unit) > 0 ? /[^0-9.]/g : /\D/g, '');
     // long amounts: widen the box to fit every digit and shrink the digits to fit the screen
     const n = i.value.length;
     if (n <= 7) { i.style.fontSize = ''; i.style.maxWidth = ''; return; }
@@ -2611,6 +2611,7 @@ function blockTab() {
   if (blocked) return;
   blocked = true;
   N.stopAll(); C.unwatchAll(); bg.forEach(clearInterval); bg = [];
+  freezeStore();
   $('#tabLock').hidden = false;
 }
 if (chan) {
