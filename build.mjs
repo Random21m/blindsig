@@ -102,7 +102,10 @@ try {
 
   // 6. icons
   const svgText = readFileSync(SVG, 'utf8');
-  if (hasCommand('rsvg-convert')) {
+  // PNG icons are regenerated only on request (npm run icons), so the output never depends on
+  // whether or which rsvg-convert happens to be installed (CI compares docs/ byte for byte).
+  if (process.env.REGEN_ICONS === '1' && !hasCommand('rsvg-convert')) fail('REGEN_ICONS=1 needs rsvg-convert');
+  if (process.env.REGEN_ICONS === '1') {
     ensureDir(st('icons'));
     const r = (size, out, src = SVG) => execFileSync('rsvg-convert', ['-w', String(size), '-h', String(size), src, '-o', st(`icons/${out}`)]);
     r(192, 'icon-192.png');
@@ -120,9 +123,9 @@ try {
     writeFileSync(appleSvg, svgText.replace(BG_RECT, '<rect width="512" height="512" fill="#161512"/>'));
     r(180, 'apple-touch-icon.png', appleSvg);
   } else {
-    console.warn('rsvg-convert not installed: keeping the PNG icons from the last build');
+    console.log('keeping the committed PNG icons (npm run icons regenerates them)');
   }
-  for (const f of ICONS) if (!existsSync(st(`icons/${f}`))) fail(`icons/${f} is missing (install rsvg-convert to generate it)`);
+  for (const f of ICONS) if (!existsSync(st(`icons/${f}`))) fail(`icons/${f} is missing (run npm run icons with rsvg-convert installed)`);
 
   // 7. version, checked against package.json so the two can't drift apart
   const storeSrc = readFileSync('src/store.js', 'utf8');

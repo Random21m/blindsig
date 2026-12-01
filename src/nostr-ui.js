@@ -148,8 +148,8 @@ export function nostrUI(x) {
       $('#ar', b).onsubmit = (e) => {
         e.preventDefault(); let r = $('#rl', b).value.trim(); if (!r) return;
         if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(r)) r = 'wss://' + r;
-        // encrypted relays only: ws:// would expose every event and subscription to the network
-        if (!N.isRelayUrl(r)) { toast('Relays must be wss:// addresses', 'err'); return; }
+        // encrypted relays only (plain ws:// is accepted just for local/onion relays)
+        if (!N.isRelayUrl(r)) { toast('Relays must be wss:// addresses (ws:// only for local or .onion relays)', 'err'); return; }
         r = r.replace(/\/+$/, '');
         S.nostr.relays = [...new Set([...N.relays(), r])]; save(); N.startAll(); nostr();
       };

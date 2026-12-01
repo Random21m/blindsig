@@ -27,8 +27,17 @@ export const on = (name, f) => events.addEventListener(name, (e) => f(e.detail))
 const emit = (name, detail) => events.dispatchEvent(new CustomEvent(name, { detail }));
 
 export const pool = new SimplePool();
-// only well-formed wss:// relays (older versions accepted ws://, which leaks everything in clear text)
-export const isRelayUrl = (r) => { try { const u = new URL(String(r)); return u.protocol === 'wss:' && !!u.hostname && !u.username && !u.password; } catch { return false; } };
+// Well-formed wss:// relays. Plain ws:// sends everything in clear text, so it is only accepted for
+// relays that never cross the public internet (localhost, .local, .onion, private LAN addresses),
+// which keeps self-hosted relays (e.g. on an Umbrel) working.
+const LOCAL_HOST = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|[^/]+\.local|[^/]+\.onion)$/i;
+export const isRelayUrl = (r) => {
+  try {
+    const u = new URL(String(r));
+    if (!u.hostname || u.username || u.password) return false;
+    return u.protocol === 'wss:' || (u.protocol === 'ws:' && LOCAL_HOST.test(u.hostname));
+  } catch { return false; }
+};
 export const relays = () => { const rs = (N.relays || []).filter(isRelayUrl); return rs.length ? rs : DEFAULT_RELAYS; };
 
 /* ---------------- keys + signers ---------------- */
@@ -761,7 +770,9 @@ export async function startNutzaps() {
   });
 }
 const nzBusy = new Set();
-let nzRetryAt = Infinity; // oldest nutzap that failed on a network error: `since` must not move past it
+// oldest nutzap that failed on a network error: `since` must not move past it. Persisted so a reload
+// can't skip it; ignored after a week (nutzap locks have expired by then anyway).
+const nzRetryAt = () => (NZ.retryAt && NZ.retryAt > now() - 7 * 86400 ? NZ.retryAt : Infinity);
 async function redeemNutzap(ev) {
   if (NZ.seen.includes(ev.id) || nzBusy.has(ev.id)) return;
   nzBusy.add(ev.id);
@@ -770,14 +781,14 @@ async function redeemNutzap(ev) {
     const url = normUrl(tag('u') || ''), unit = tag('unit') || 'sat';
     const proofs = ev.tags.filter((t) => t[0] === 'proof').map((t) => { try { return JSON.parse(t[1]); } catch { return null; } }).filter(Boolean);
     // Clamp NZ.since to now() so a forged future created_at can never poison nutzap sync permanently
-    const done = () => { NZ.seen = [ev.id, ...NZ.seen].slice(0, 500); NZ.since = Math.max(NZ.since || 0, Math.min(now(), ev.created_at, nzRetryAt)); save(); };
+    const done = () => { NZ.seen = [ev.id, ...NZ.seen].slice(0, 500); NZ.since = Math.max(NZ.since || 0, Math.min(now(), ev.created_at, nzRetryAt())); if (NZ.retryAt && ev.created_at <= NZ.retryAt) NZ.retryAt = 0; save(); };
     if (!url || !proofs.length || !mintOf(url)) return done(); // only from mints we listed
     let t;
     try { t = C.parseToken(getEncodedToken({ mint: url, proofs, unit, memo: ev.content || undefined })); }
     catch { return done(); } // malformed proof payload: mark done so it doesn't error forever
     let h;
     // a network hiccup: try again next time; anything else (spent, not our key, bad proofs): give up on it
-    try { h = await C.receiveEcash(t); } catch (e) { if (!/fetch|network|timeout|offline/i.test(e.message || '')) done(); else nzRetryAt = Math.min(nzRetryAt, ev.created_at); throw e; }
+    try { h = await C.receiveEcash(t); } catch (e) { if (!/fetch|network|timeout|offline/i.test(e.message || '')) done(); else { NZ.retryAt = Math.min(nzRetryAt(), ev.created_at); save(); } throw e; }
     h.nutzap = { from: ev.pubkey, id: ev.id }; if (ev.content) h.memo = ev.content.slice(0, 140);
     done(); emit('nutzap', h);
   } finally { nzBusy.delete(ev.id); }
