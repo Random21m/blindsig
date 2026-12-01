@@ -25,6 +25,15 @@ jobs:
 
       - run: npm ci
 
+      - name: Dependencies have no known high-severity issues
+        run: npm audit --omit=dev --audit-level=high
+
+      # the language files are generated from tools/i18n; fail if a translation edit wasn't regenerated
+      - name: public/i18n matches tools/i18n
+        run: |
+          python3 tools/i18n/build.py > /dev/null
+          git diff --exit-code -- public/i18n
+
       - run: npm run build
 
       # docs/ is committed and served by GitHub Pages. Its build id is a hash of the built files,

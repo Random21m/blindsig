@@ -1117,3 +1117,7 @@
 1116	{0} poslal fakturu na jinou částku, než jste zadali. Nic nebylo zaplaceno.
 1117	Váš ecash je v bezpečí. Až budou minty dostupné, klepněte znovu na „Přepnout na nový seed“, aby se vše přesunulo na nový seed.
 1118	nelze se spojit s {0}
+1119	Platba selhala. Nic nebylo zaplaceno.
+1120	Tato faktura nemá částku. Požádejte o fakturu s částkou.
+1121	Peněženku se nepodařilo uložit na tomto zařízení, takže se na mint nic neodeslalo. Uvolněte místo a zkuste to znovu.
+1122	Nepodařilo se spojit s DNS a vyhledat toto jméno, zkuste to znovu

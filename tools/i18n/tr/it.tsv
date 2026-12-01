@@ -1117,3 +1117,7 @@
 1116	{0} ha inviato una fattura per un importo diverso da quello inserito. Non è stato pagato nulla.
 1117	Il tuo ecash è al sicuro. Tocca di nuovo «Passa al nuovo seed» quando le mint rispondono, così tutto passa al nuovo seed.
 1118	impossibile raggiungere {0}
+1119	Il pagamento non è riuscito. Non è stato pagato nulla.
+1120	Questa fattura non ha un importo. Chiedine una con un importo.
+1121	Impossibile salvare il portafoglio su questo dispositivo, quindi non è stato inviato nulla al mint. Libera spazio e riprova.
+1122	Impossibile raggiungere il DNS per cercare questo nome, riprova

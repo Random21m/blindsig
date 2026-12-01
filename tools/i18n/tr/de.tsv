@@ -1117,3 +1117,7 @@
 1116	{0} hat eine Rechnung über einen anderen Betrag geschickt, als du eingegeben hast. Es wurde nichts bezahlt.
 1117	Dein Ecash ist sicher. Tippe noch mal auf „Zum neuen Seed wechseln“, sobald deine Mints erreichbar sind, damit alles auf den neuen Seed umzieht.
 1118	{0} nicht erreichbar
+1119	Die Zahlung ist fehlgeschlagen. Es wurde nichts bezahlt.
+1120	Diese Rechnung hat keinen Betrag. Fordere eine mit Betrag an.
+1121	Die Wallet konnte auf diesem Gerät nicht gespeichert werden, deshalb wurde nichts an den Mint gesendet. Gib Speicher frei und versuche es erneut.
+1122	DNS war nicht erreichbar, um diesen Namen nachzuschlagen. Versuche es erneut

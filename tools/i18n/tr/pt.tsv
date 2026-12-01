@@ -1117,3 +1117,7 @@
 1116	{0} enviou uma fatura com um valor diferente do que você digitou. Nada foi pago.
 1117	Seu ecash está seguro. Toque de novo em “Mudar para a semente nova” quando suas mints responderem, para que tudo passe para a semente nova.
 1118	não foi possível acessar {0}
+1119	O pagamento falhou. Nada foi pago.
+1120	Esta fatura não tem valor. Peça uma com valor.
+1121	Não foi possível guardar a carteira neste dispositivo, por isso nada foi enviado ao mint. Liberte espaço e tente novamente.
+1122	Não foi possível contactar o DNS para procurar este nome, tente novamente

@@ -1117,3 +1117,7 @@
 1116	{0} girdiğinizden farklı bir tutar için fatura gönderdi. Hiçbir şey ödenmedi.
 1117	Ecash’iniz güvende. Mint’lerinize ulaşılabildiğinde “Yeni seed’e geç”e tekrar dokunun; böylece hepsi yeni seed’e taşınır.
 1118	{0} adresine ulaşılamadı
+1119	Ödeme başarısız oldu. Hiçbir şey ödenmedi.
+1120	Bu faturada tutar yok. Tutarı olan bir fatura isteyin.
+1121	Cüzdan bu cihaza kaydedilemedi, bu yüzden mint’e hiçbir şey gönderilmedi. Biraz depolama alanı açıp tekrar deneyin.
+1122	Bu adı aramak için DNS’e ulaşılamadı, tekrar deneyin
