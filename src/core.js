@@ -41,14 +41,30 @@ setGlobalRequestOptions({ requestTimeout: 45000 });
 
 /* ---------------- seed + counters ---------------- */
 let SEED = S.mnemonic ? mnemonicToSeedSync(S.mnemonic) : null;
+// Counters and recovery notes go to disk before the mint sees outputs made from them (NUT-13): a
+// crash right after must never hand the same numbers out again, and the note must be there to find
+// the outputs. If the write fails the request is not sent at all.
+const mustSave = async (undo) => {
+  save();
+  if (await flushSave()) return;
+  undo && undo();
+  throw new Error('Could not save the wallet on this device, so nothing was sent to the mint. Free up some storage and try again.');
+};
+const reserveWith = async (note, id, n) => {
+  const start = S.counters[id] || 0;
+  if (!(n > 0)) return { start, count: n };
+  S.counters[id] = start + n;
+  const e = note ? note(id, start, n) : null;
+  if (e) { (S.recover ||= []).push(e); if (S.recover.length > 200) S.recover.shift(); }
+  await mustSave(e && (() => { S.recover = (S.recover || []).filter((x) => x.nid !== e.nid); }));
+  return { start, count: n };
+};
 export const counterSource = {
-  // on disk before the mint sees outputs made from these numbers: a crash right after must never
-  // hand the same numbers out again (NUT-13)
-  async reserve(id, n) { const start = S.counters[id] || 0; if (n > 0) { S.counters[id] = start + n; save(); await flushSave(); } return { start, count: n }; },
+  reserve: (id, n) => reserveWith(null, id, n),
   async reserveAt(id, start, count) {
     const cur = S.counters[id] || 0;
     if (start < cur) throw new Error(`counter ${start} already used for keyset ${id}`);
-    S.counters[id] = start + count; save(); await flushSave(); return { start, count };
+    S.counters[id] = start + count; await mustSave(); return { start, count };
   },
   async advanceToAtLeast(id, n) { if ((S.counters[id] || 0) < n) { S.counters[id] = n; save(); } },
   async snapshot() { return { ...S.counters }; },
@@ -77,55 +93,90 @@ export const setQuoteKeyProvider = (f) => { quoteKeyProvider = f; };
 // ecash is made from the seed (NUT-13), so the mint can hand the signatures out again (NUT-09) if
 // we know which counters were used. Each request notes them in S.recover before it is sent; the
 // note is removed when the answer arrives, and recoverOutputs() picks up the ones left behind.
-const liveNotes = new Set();
-const sameNote = (a, b) => a.mint === b.mint && a.id === b.id && a.start === b.start;
+// The note is written by the wallet's counter source, in the same write as the counter, and only
+// while a request that asked for notes (outputNote) is running at that mint and unit. Notes carry
+// the seed they belong to: after a seed change the same counters mean other outputs.
+const noteScopes = new Map(); // `mint|unit` -> requests running with notes
+const scopeKey = (mint, unit) => `${mint}|${unit}`;
+const seedTag = () => (SEED ? bytesToHex(sha256(SEED)).slice(0, 16) : '');
+export function countersFor(mint, unit) {
+  const note = (id, start, count) => (noteScopes.get(scopeKey(mint, unit)) > 0 ? { nid: uid(), mint, unit, id, start, count, seed: seedTag(), ts: Date.now() } : null);
+  return { ...counterSource, reserve: (id, n) => reserveWith(note, id, n) };
+}
 export function outputNote(mint, unit) {
-  const mine = [];
+  const k = scopeKey(mint, unit), mine = new Set();
+  let open = false;
+  const close = () => { if (!open) return; open = false; const n = (noteScopes.get(k) || 1) - 1; if (n > 0) noteScopes.set(k, n); else noteScopes.delete(k); };
   const done = () => {
-    if (!mine.length) return;
-    for (const e of mine) liveNotes.delete(e);
-    S.recover = (S.recover || []).filter((x) => !mine.some((e) => sameNote(x, e)));
-    mine.length = 0; save();
+    close();
+    if (!mine.size) return;
+    S.recover = (S.recover || []).filter((x) => !mine.has(x.nid));
+    mine.clear(); save();
   };
   return {
-    // pass as onCountersReserved
+    // pass as onCountersReserved: picks out the notes written for this request
     cb: (u) => {
       if (!u || !(u.count > 0) || !u.keysetId) return;
-      const e = { mint, unit, id: u.keysetId, start: u.start, count: u.count, ts: Date.now() };
-      mine.push(e); liveNotes.add(e);
-      (S.recover ||= []).push(e); if (S.recover.length > 200) S.recover.shift();
-      save();
+      const tag = seedTag();
+      for (const x of S.recover || []) if (x.mint === mint && x.unit === unit && x.id === u.keysetId && x.seed === tag && x.start >= u.start && x.start + x.count <= u.start + u.count) mine.add(x.nid);
     },
     // call in the same tick as storing the result, so both are saved together
     done,
     // the mint said no: nothing was signed. Anything else (timeout, lost connection): keep the note
     async run(fn) {
+      if (!open) { open = true; noteScopes.set(k, (noteScopes.get(k) || 0) + 1); }
       try { return await fn(this.cb); }
-      catch (e) { if (isMintOperationError(e)) done(); else for (const x of mine) liveNotes.delete(x); throw e; }
+      catch (e) { if (isMintOperationError(e)) done(); else close(); throw e; }
     },
   };
 }
+// forget a mint's notes (when the mint is removed from the wallet)
+export function dropNotes(url) {
+  if (!S.recover?.some((x) => x.mint === url)) return;
+  S.recover = S.recover.filter((x) => x.mint !== url); save();
+}
+// a bare entry for a mint whose info can't be fetched right now: ecash must never sit under a mint
+// the wallet doesn't list, where nothing shows or spends it
+const mintStub = (url, unit) => ({ url, nick: '', motdSeen: '', name: '', pubkey: '', units: [unit], info: { description: '', description_long: '', motd: '', contact: [], icon_url: '', version: '', nuts: [], tos_url: '', urls: [], auth: null, mintMethods: [], meltMethods: [] }, keysets: [], updated: 0 });
+async function listMint(url, unit) {
+  if (!mintOf(url)) { try { await addMint(url); } catch {} }
+  const m = mintOf(url);
+  if (!m) { S.mints.push(mintStub(url, unit)); save(); }
+  else if (!(m.units || ['sat']).includes(unit)) { m.units = [...(m.units || ['sat']), unit]; save(); }
+}
 let recovering = false;
-export async function recoverOutputs(getWallet = walletFor) {
+export async function recoverOutputs(getWallet = walletFor, ensureMint = listMint) {
   if (recovering || !S.recover?.length) return 0;
   recovering = true;
   let got = 0;
   try {
+    const tag = seedTag();
     for (const e of [...S.recover]) {
-      if ([...liveNotes].some((x) => sameNote(x, e))) continue; // that request is still running
-      const drop = () => { S.recover = (S.recover || []).filter((x) => !sameNote(x, e)); save(); };
+      const there = () => (S.recover || []).some((x) => x.nid === e.nid);
+      const drop = () => { S.recover = (S.recover || []).filter((x) => x.nid !== e.nid); save(); };
+      if (!e.nid) { drop(); continue; }
+      // made under another seed: these counters now stand for other outputs. Kept, never applied.
+      if (e.seed !== tag) continue;
+      if (noteScopes.get(scopeKey(e.mint, e.unit)) > 0) continue; // a request is still running there
       try {
         const w = await getWallet(e.mint, e.unit);
         const { proofs } = await w.restore(e.start, e.count, { keysetId: e.id });
+        // answered, forgotten or a new request started while we asked: not ours to handle any more
+        if (!there() || seedTag() !== tag || noteScopes.get(scopeKey(e.mint, e.unit)) > 0) continue;
         // nothing signed: the request never went through. Give a slow mint a while before forgetting it
         if (!proofs.length) { if (Date.now() - e.ts > 15 * 60e3) drop(); continue; }
         const { unspent } = await w.groupProofsByState(proofs);
+        // the mint must be listed in the wallet first (a swap-in interrupted before it was added, or
+        // a mint removed since): ecash under an unlisted mint is neither shown nor spendable
+        if (unspent.length) await ensureMint(e.mint, e.unit);
+        if (!there() || seedTag() !== tag) continue;
         const held = new Set(getProofs(e.mint, e.unit).map((p) => p.secret));
         const fresh = unspent.filter((p) => !held.has(p.secret));
         addProofs(e.mint, fresh, e.unit); drop();
         got += sum(fresh);
+        if (!fresh.length) continue;
         // what that request spent is still listed in the wallet: take it out, or the balance counts both
-        if (fresh.length) await withProofLock(e.mint, e.unit, async () => {
+        await withProofLock(e.mint, e.unit, async () => {
           const all = getProofs(e.mint, e.unit); if (!all.length) return;
           const g = await w.groupProofsByState(all);
           if (g.spent.length) replaceProofs(e.mint, e.unit, g.spent, []);
@@ -142,7 +193,7 @@ export function walletFor(url, unit = S.unit, seed = SEED, counters = counterSou
   const key = `${url}|${unit}|${seed === SEED ? 'main' : 'alt'}`;
   if (seed !== SEED) return makeWallet(url, unit, seed, counters);
   if (!wallets.has(key)) {
-    const p = makeWallet(url, unit, seed, counters);
+    const p = makeWallet(url, unit, seed, counters === counterSource ? countersFor(url, unit) : counters);
     wallets.set(key, p);
     p.catch(() => wallets.delete(key));
     // made from saved keys because the mint didn't answer: try the mint again in a minute
@@ -574,8 +625,9 @@ export async function sweepState(st) {
     try {
       if (!mintOf(url)) await addMint(url);
       const w = await walletFor(url, unit);
-      const p = await w.receive(getEncodedToken({ mint: url, proofs: deserializeProofs(arr), unit }));
-      addProofs(url, p, unit); if (unit === 'sat') got += sum(p);
+      const note = outputNote(url, unit);
+      const p = await note.run((cb) => w.receive(getEncodedToken({ mint: url, proofs: deserializeProofs(arr), unit }), { onCountersReserved: cb }));
+      note.done(); addProofs(url, p, unit); if (unit === 'sat') got += sum(p);
       st.proofs[k] = [];
     } catch (e) {
       console.error('sweep', e);
@@ -586,8 +638,9 @@ export async function sweepState(st) {
         const rest = [...g.unspent, ...g.pending];
         st.proofs[k] = rest.length ? serializeProofs(rest) : [];
         if (g.unspent.length) {
-          const p = await w.receive(g.unspent);
-          addProofs(url, p, unit); if (unit === 'sat') got += sum(p);
+          const note = outputNote(url, unit);
+          const p = await note.run((cb) => w.receive(g.unspent, { onCountersReserved: cb }));
+          note.done(); addProofs(url, p, unit); if (unit === 'sat') got += sum(p);
           st.proofs[k] = g.pending.length ? serializeProofs(g.pending) : [];
         }
         if (g.pending.length) left++;
@@ -596,7 +649,12 @@ export async function sweepState(st) {
   }
   for (const h of st.history || []) {
     if (h.kind !== 'ecash-in' || h.status !== 'pending' || !h.token) continue;
-    try { const t = parseToken(h.token); const w = await walletFor(t.mint, t.unit); const p = await w.receive(t.str); addProofs(t.mint, p, t.unit); if (t.unit === 'sat') got += sum(p); h.status = 'done'; }
+    try {
+      const t = parseToken(h.token); if (!mintOf(t.mint)) await addMint(t.mint);
+      const w = await walletFor(t.mint, t.unit), note = outputNote(t.mint, t.unit);
+      const p = await note.run((cb) => w.receive(t.str, { onCountersReserved: cb }));
+      note.done(); addProofs(t.mint, p, t.unit); if (t.unit === 'sat') got += sum(p); h.status = 'done';
+    }
     // already spent: the decoy claimed it (its proofs are swept above) or we took it back ourselves
     catch (e) { if (spentErr(e)) h.status = 'done'; else left++; }
   }
@@ -670,7 +728,7 @@ export async function swapIncoming(t, dst = S.active) {
   try { await addMint(t.mint); }
   catch (e) {
     // the ecash is ours now, whatever happens next: it must show up under a mint in the wallet
-    if (!mintOf(t.mint)) { S.mints.push({ url: t.mint, nick: '', motdSeen: '', name: '', pubkey: '', units: [unit], info: { description: '', description_long: '', motd: '', contact: [], icon_url: '', version: '', nuts: [], tos_url: '', urls: [], auth: null, mintMethods: [], meltMethods: [] }, keysets: [], updated: 0 }); save(); }
+    if (!mintOf(t.mint)) { S.mints.push(mintStub(t.mint, unit)); save(); }
     throw new Error(`${e.message || e} // ecash kept at ${host(t.mint)}`);
   }
   const secrets = new Set(proofs.map((p) => p.secret));

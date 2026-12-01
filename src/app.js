@@ -1731,6 +1731,7 @@ function removeMint(url, back) {
     $('#go', b).onclick = () => {
       S.mints = S.mints.filter((x) => x.url !== url);
       for (const k of Object.keys(S.proofs)) if (k.startsWith(url + '|')) delete S.proofs[k];
+      C.dropNotes(url); // pending recovery notes would otherwise re-add this mint's ecash
       if (S.mintCache) delete S.mintCache[url];
       if (S.mintAuth) delete S.mintAuth[url];
       if (S.active === url) { S.active = S.mints[0]?.url || null; if (S.active) C.selectMint(S.active); }

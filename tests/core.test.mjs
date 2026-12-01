@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import './_env.mjs';
+import * as env from './_env.mjs';
 import { MintOperationError, getEncodedToken } from '@cashu/cashu-ts';
 
 const St = await import('../src/store.js');
@@ -18,6 +18,8 @@ const fakeWallet = ({ signed = [], spent = [], fail = false } = {}) => ({
   async groupProofsByState(ps) { const sp = new Set(spent); return { unspent: ps.filter((p) => !sp.has(p.secret)), pending: [], spent: ps.filter((p) => sp.has(p.secret)) }; },
 });
 const reset = () => { S.recover = []; S.proofs = {}; S.history = []; };
+const ctr = C.countersFor(MINT, 'sat');
+const onDisk = () => JSON.parse(env.idb.data.get('state') ?? env.ls.data.get(St.KEY));
 
 test('withProofLock runs one at a time per mint and unit, and survives a failure', async () => {
   const log = [];
@@ -30,8 +32,7 @@ test('withProofLock runs one at a time per mint and unit, and survives a failure
 test('counters: reserve hands out each number once and is on disk before it returns', async () => {
   S.counters = {};
   assert.deepEqual(await C.counterSource.reserve(KS, 3), { start: 0, count: 3 });
-  const onDisk = JSON.parse(globalThis.localStorage.getItem(St.KEY) ?? (await import('./_env.mjs')).idb.data.get('state'));
-  assert.equal(onDisk.counters[KS], 3);
+  assert.equal(onDisk().counters[KS], 3);
   assert.deepEqual(await C.counterSource.reserve(KS, 2), { start: 3, count: 2 });
   assert.deepEqual(await C.counterSource.reserve(KS, 0), { start: 5, count: 0 });
   await assert.rejects(C.counterSource.reserveAt(KS, 4, 2), /already used/);
@@ -39,71 +40,151 @@ test('counters: reserve hands out each number once and is on disk before it retu
   await C.counterSource.advanceToAtLeast(KS, 5);
   assert.equal(S.counters[KS], 12);
 });
-
-test('output note: removed when the answer arrives', async () => {
-  reset();
+test('counters: reserve refuses when the wallet cannot be saved, and leaves no note', async () => {
+  reset(); S.counters = {};
+  const err = console.error; console.error = () => {};
+  env.idb.failPut = true; env.ls.fail = true;
   const note = C.outputNote(MINT, 'sat');
-  const r = await note.run(async (cb) => { cb(used(0, 4)); assert.equal(S.recover.length, 1); return 'ok'; });
-  assert.equal(r, 'ok');
+  let sent = false;
+  await assert.rejects(note.run(async () => { await ctr.reserve(KS, 2); sent = true; }), /Could not save/);
+  env.idb.failPut = false; env.ls.fail = false; console.error = err;
+  assert.equal(sent, false, 'the request is never sent');
+  assert.equal(S.recover.length, 0);
+  await St.flushSave(true);
+});
+
+// what a wallet request does: reserve counters (which writes the note), report them, talk to the mint
+const request = (note, n, answer) => note.run(async (cb) => { const r = await ctr.reserve(KS, n); cb(used(r.start, r.count)); return answer(r); });
+
+test('output note: written with the counter, before the request goes out', async () => {
+  reset(); S.counters = {};
+  const note = C.outputNote(MINT, 'sat');
+  let disk;
+  await request(note, 4, () => { disk = onDisk(); return 'ok'; });
+  assert.equal(disk.counters[KS], 4);
+  assert.equal(disk.recover.length, 1, 'on disk when the mint is contacted');
+  assert.deepEqual([disk.recover[0].start, disk.recover[0].count, disk.recover[0].mint], [0, 4, MINT]);
   note.done();
+  assert.equal(S.recover.length, 0);
+});
+test('output note: none outside a request that asked for one', async () => {
+  reset();
+  await ctr.reserve(KS, 2);
   assert.equal(S.recover.length, 0);
 });
 test('output note: removed when the mint refuses, kept when the answer is lost', async () => {
   reset();
-  const a = C.outputNote(MINT, 'sat');
-  await assert.rejects(a.run(async (cb) => { cb(used(0, 2)); throw new MintOperationError(11001, 'Token already spent'); }));
+  await assert.rejects(request(C.outputNote(MINT, 'sat'), 2, () => { throw new MintOperationError(11001, 'Token already spent'); }));
   assert.equal(S.recover.length, 0);
-  const b = C.outputNote(MINT, 'sat');
-  await assert.rejects(b.run(async (cb) => { cb(used(2, 3)); throw new Error('timeout'); }));
+  await assert.rejects(request(C.outputNote(MINT, 'sat'), 3, () => { throw new Error('timeout'); }));
   assert.equal(S.recover.length, 1);
-  assert.deepEqual({ ...S.recover[0], ts: 0 }, { mint: MINT, unit: 'sat', id: KS, start: 2, count: 3, ts: 0 });
+  assert.equal(S.recover[0].count, 3);
 });
 test('output note: done() finds its entry after the state object was reloaded', async () => {
   reset();
   const note = C.outputNote(MINT, 'sat');
-  await note.run(async (cb) => cb(used(7, 1)));
+  await request(note, 1, () => 1);
   S.recover = JSON.parse(JSON.stringify(S.recover));
   note.done();
   assert.equal(S.recover.length, 0);
 });
+test('output note: a new note never replaces an older one for the same counters', async () => {
+  reset(); S.counters = {};
+  await assert.rejects(request(C.outputNote(MINT, 'sat'), 3, () => { throw new Error('timeout'); }));
+  S.counters = {}; // counters set back (a backup loaded, a seed change)
+  const b = C.outputNote(MINT, 'sat');
+  await request(b, 2, () => 1);
+  assert.equal(S.recover.length, 2);
+  assert.notEqual(S.recover[0].nid, S.recover[1].nid);
+  b.done();
+  assert.deepEqual(S.recover.map((n) => [n.start, n.count]), [[0, 3]], 'the older note is still there');
+});
+
+const lostRequest = async (n = 3) => { await assert.rejects(request(C.outputNote(MINT, 'sat'), n, () => { throw new Error('timeout'); })); return S.recover.at(-1); };
+const listed = async () => { if (!St.mintOf(MINT)) S.mints.push({ url: MINT, units: ['sat'] }); };
 
 test('recoverOutputs: fetches signed outputs of a lost answer, only the unspent ones, once', async () => {
-  reset();
+  reset(); S.mints = [{ url: MINT, units: ['sat'] }];
   St.setProofs(MINT, [proof('held')], 'sat');
-  const note = C.outputNote(MINT, 'sat');
-  await assert.rejects(note.run(async (cb) => { cb(used(5, 3)); throw new Error('timeout'); }));
+  const n = await lostRequest(3);
   const w = fakeWallet({ signed: [proof('held'), proof('new1', 2), proof('gone', 4)], spent: ['gone'] });
-  const got = await C.recoverOutputs(async () => w);
+  const got = await C.recoverOutputs(async () => w, listed);
   assert.equal(got, 2);
-  assert.deepEqual(w.calls, [[5, 3, KS]]);
+  assert.deepEqual(w.calls, [[n.start, 3, KS]]);
   assert.deepEqual(St.getProofs(MINT, 'sat').map((p) => p.secret).sort(), ['held', 'new1']);
   assert.equal(S.recover.length, 0);
-  assert.equal(await C.recoverOutputs(async () => { throw new Error('must not be called'); }), 0);
+  assert.equal(await C.recoverOutputs(async () => { throw new Error('must not be called'); }, listed), 0);
 });
-test('recoverOutputs: leaves a request that is still running alone', async () => {
+test('recoverOutputs: leaves a mint alone while a request is running there', async () => {
   reset();
+  await lostRequest(2);
   const note = C.outputNote(MINT, 'sat');
   let release; const gate = new Promise((r) => { release = r; });
-  const running = note.run(async (cb) => { cb(used(0, 2)); await gate; return 1; });
+  const running = request(note, 2, () => gate);
   await new Promise((r) => setTimeout(r, 5));
   const w = fakeWallet({ signed: [proof('send-part')] });
-  assert.equal(await C.recoverOutputs(async () => w), 0);
+  assert.equal(await C.recoverOutputs(async () => w, listed), 0);
   assert.equal(w.calls.length, 0, 'the mint is not even asked');
-  release(); await running; note.done();
+  release(); await running;
+  assert.equal(await C.recoverOutputs(async () => w, listed), 0, 'still closed until the result is stored');
+  note.done();
+  assert.equal(S.recover.length, 1);
+});
+test('recoverOutputs: a note answered while the mint was being asked is not applied', async () => {
+  reset(); S.mints = [{ url: MINT, units: ['sat'] }];
+  const n = await lostRequest(2);
+  const w = fakeWallet({ signed: [proof('token-part')] });
+  const restore = w.restore.bind(w);
+  w.restore = async (...a) => { const r = await restore(...a); S.recover = S.recover.filter((x) => x.nid !== n.nid); return r; };
+  assert.equal(await C.recoverOutputs(async () => w, listed), 0);
   assert.equal(St.getProofs(MINT, 'sat').length, 0);
 });
 test('recoverOutputs: keeps the note while the mint is unreachable or the request is recent', async () => {
   reset();
-  S.recover = [{ mint: MINT, unit: 'sat', id: KS, start: 0, count: 2, ts: Date.now() }];
+  const n = await lostRequest(2);
   const warn = console.warn; console.warn = () => {};
-  await C.recoverOutputs(async () => fakeWallet({ fail: true }));
+  await C.recoverOutputs(async () => fakeWallet({ fail: true }), listed);
   console.warn = warn;
   assert.equal(S.recover.length, 1);
-  await C.recoverOutputs(async () => fakeWallet());
+  await C.recoverOutputs(async () => fakeWallet(), listed);
   assert.equal(S.recover.length, 1, 'nothing signed yet, but the request is recent');
-  S.recover[0].ts = Date.now() - 16 * 60e3;
-  await C.recoverOutputs(async () => fakeWallet());
+  n.ts = Date.now() - 16 * 60e3;
+  await C.recoverOutputs(async () => fakeWallet(), listed);
   assert.equal(S.recover.length, 0, 'nothing signed after a quarter of an hour: forgotten');
+});
+test('recoverOutputs: a note from before a seed change is kept but never applied', async () => {
+  reset(); S.mints = [{ url: MINT, units: ['sat'] }];
+  C.setSeed('abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about');
+  await lostRequest(3);
+  C.setSeed('legal winner thank year wave sausage worth useful legal winner thank yellow');
+  // under the new seed the same counters are the outputs of a token that was sent since
+  const w = fakeWallet({ signed: [proof('in-a-sent-token', 8)] });
+  assert.equal(await C.recoverOutputs(async () => w, listed), 0);
+  assert.equal(w.calls.length, 0);
+  assert.equal(St.bal(MINT, 'sat'), 0);
+  assert.equal(S.recover.length, 1);
+  // back on the seed it was made under, it applies
+  C.setSeed('abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about', { resetCounters: false });
+  assert.equal(await C.recoverOutputs(async () => w, listed), 8);
+});
+test('recoverOutputs: ecash for a mint the wallet does not list gets the mint listed', async () => {
+  reset(); S.mints = [];
+  await lostRequest(2);
+  const w = fakeWallet({ signed: [proof('orphan', 4)] });
+  const err = console.warn; console.warn = () => {};
+  // default ensureMint: the mint can't be reached here, so a bare entry is made
+  const got = await C.recoverOutputs(async () => w);
+  console.warn = err;
+  assert.equal(got, 4);
+  assert.ok(St.mintOf(MINT), 'the mint is in the wallet');
+  assert.equal(St.total('sat'), 4, 'and its ecash counts in the balance');
+});
+test('dropNotes forgets one mint only', async () => {
+  reset();
+  await lostRequest(1);
+  S.recover.push({ ...S.recover[0], nid: 'other', mint: 'https://other.example' });
+  C.dropNotes(MINT);
+  assert.deepEqual(S.recover.map((n) => n.mint), ['https://other.example']);
 });
 
 test('sendEcash: 0 or null return time means none; a negative one is still refused', async () => {

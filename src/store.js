@@ -271,6 +271,7 @@ export async function clearPin() { if (slot === 'alt') return; env = null; key =
 export async function setLockAfter(sec) { if (!env || slot === 'alt') return; env.pub.after = sec; await flushSave(true); }
 
 let writing = null, queued = false;
+let lastOk = true; // did the latest write reach the disk?
 let wiped = false;
 export function save() {
   if (wiped) return false;
@@ -299,7 +300,9 @@ async function flush() {
           else out = JSON.stringify({ ...env, ...(await seal(key, json)) });
         } else if (env) continue; // still locked: never overwrite the encrypted state
         await writeRaw(out, !!env);
+        lastOk = true;
       } catch (e) {
+        lastOk = false;
         // never fall back to writing plaintext; try again shortly
         console.error('save failed', e);
         setTimeout(save, 1500);
@@ -307,10 +310,12 @@ async function flush() {
     }
   } finally { writing = null; }
 }
-// wait until everything is on disk (call before reloading the page)
+// wait until everything is on disk (call before reloading the page). Resolves to false when the
+// write failed (it is tried again shortly): what must be on disk before going on, isn't.
 export async function flushSave(force) {
   if (force) save();
   while (writing) await writing;
+  return lastOk && !wiped;
 }
 function writeRaw(text, secret) {
   return new Promise((res, rej) => {
