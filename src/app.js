@@ -148,14 +148,17 @@ const readAmt = (b, id = 'amt') => { const i = $('#' + id, b); return toBase(i.v
 /* ================= home ================= */
 const safeUrl = (u) => { const s = String(u || '').trim(); return /^https?:\/\//i.test(s) ? s : ''; };
 const safeDecode = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
-let shownBal = null;
+let shownBal = null, scrambleGen = 0;
 function scramble(el, txt) {
+  const my = ++scrambleGen; // a newer balance cancels an older animation still running
+  el.closest('.hero')?.removeAttribute('aria-busy');
   if (!FX.motionOn() || shownBal === null || txt === shownBal) { el.textContent = txt; shownBal = txt; return; }
   shownBal = txt;
   const hero = el.closest('.hero');
   if (hero) hero.setAttribute('aria-busy', 'true');
   const g = '0123456789#$%&*+=?', L = txt.length; let f = 0;
   const run = () => {
+    if (my !== scrambleGen) return;
     f++;
     if (f < 6 + L * 2) {
       el.textContent = [...txt].map((c, i) => (/[,.]/.test(c) || f > 4 + i * 2 ? c : g[(Math.random() * g.length) | 0])).join('');
@@ -795,7 +798,7 @@ function sendSheet(tab = 'ecash', prefill = '') {
         <p class="hint" id="hlcH">Whoever gets the token also needs a code, which you share another way. You can take it back any time until it’s claimed.</p>
         <input id="hhash" class="field" placeholder="Or a hash (for swaps)" autocomplete="off" autocapitalize="off" spellcheck="false" hidden>
         <div id="p2pkF">
-        ${keyContacts().length ? `<div class="cts" role="group" aria-label="Contacts">${keyContacts().map((c) => `<button type="button" class="ctc" data-k="${esc(c.npub)}"><b dir="auto">${esc(c.name)}</b></button>`).join('')}</div>` : ''}
+        ${keyContacts().length ? `<div class="cts" role="group" aria-label="Contacts">${keyContacts().map((c) => `<button type="button" class="ctc" data-k="${esc(c.npub)}"><b dir="auto" data-notr>${esc(c.name)}</b></button>`).join('')}</div>` : ''}
         <input id="lock" class="field" placeholder="Public key or npub" autocomplete="off" autocapitalize="off" spellcheck="false">
         <p class="hint">Only the holder of the matching private key can redeem it.</p>
         <label class="chk"><input type="checkbox" id="blk" ${st.p2bk ? 'checked' : ''}> <span>Hide the key from the mint (P2BK)</span></label>
@@ -807,7 +810,7 @@ function sendSheet(tab = 'ecash', prefill = '') {
       <button class="btn wide" id="gft"><span aria-hidden="true">🎁</span> Make a gift card</button>
     </div>
     <div class="pane" data-p="ln" ${tab !== 'ln' ? 'hidden' : ''}>
-      ${S.contacts?.length ? `<div class="cts" role="group" aria-label="Contacts">${[...S.contacts].sort((p, q) => (q.last || 0) - (p.last || 0)).slice(0, 8).map((c) => `<button class="ctc" data-id="${esc(c.id)}"><b dir="auto">${esc(c.name)}</b></button>`).join('')}${S.contacts.length > 8 ? '<button class="ctc more" id="ctAll">All contacts</button>' : ''}</div>` : ''}
+      ${S.contacts?.length ? `<div class="cts" role="group" aria-label="Contacts">${[...S.contacts].sort((p, q) => (q.last || 0) - (p.last || 0)).slice(0, 8).map((c) => `<button class="ctc" data-id="${esc(c.id)}"><b dir="auto" data-notr>${esc(c.name)}</b></button>`).join('')}${S.contacts.length > 8 ? '<button class="ctc more" id="ctAll">All contacts</button>' : ''}</div>` : ''}
       <textarea id="ln" rows="3" placeholder="Invoice, address, LNURL, offer, request or bitcoin address" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
       <div class="btnrow"><button class="btn" id="pst">Paste</button><button class="btn" id="scn">Scan</button></div>
       ${hasNfc() ? '<button class="btn wide" id="tap">Tap a payment terminal (NFC)</button>' : ''}
@@ -1009,7 +1012,7 @@ function invoiceCheck(inv) {
 function multinutSheet(invoice, amount) {
   const ms = S.mints.filter((m) => (m.units || []).includes(S.unit) && bal(m.url) > 0 && m.info?.nut15);
   sheet('Multinut', `<p class="dim">Split ${esc(fmt(amount))} across mints. Each mint needs extra balance for its Lightning fee reserve.</p>
-    <ul class="mn">${ms.map((m) => `<li><label class="chk"><input type="checkbox" data-u="${esc(m.url)}" checked><span class="mt"><b>${esc(mintLabel(m))}</b><small>${esc(fmt(bal(m.url)))} available</small></span></label><input class="field mnamt" data-u="${esc(m.url)}" inputmode="numeric" aria-label="Amount from ${esc(mintLabel(m))}"></li>`).join('')}</ul>
+    <ul class="mn">${ms.map((m) => `<li><label class="chk"><input type="checkbox" data-u="${esc(m.url)}" checked><span class="mt"><b data-notr>${esc(mintLabel(m))}</b><small>${esc(fmt(bal(m.url)))} available</small></span></label><input class="field mnamt" data-u="${esc(m.url)}" inputmode="numeric" aria-label="Amount from ${esc(mintLabel(m))}"></li>`).join('')}</ul>
     <p class="hint" id="mh"></p>
     <button class="btn primary wide" id="go">Pay ${esc(fmt(amount))}</button>`, (b) => {
     const boxes = $$('input[type=checkbox]', b), fields = $$('.mnamt', b);
@@ -1189,7 +1192,7 @@ function splitView(id) {
       $('#spHead', b).innerHTML = `<p class="big">${bigAmt(t.got, 'sat')}</p>
         <p class="dim small center">${esc(I18N.t('{0} of {1} paid').replace('{0}', t.paid).replace('{1}', t.n))} · ${esc(I18N.t('{0} in total').replace('{0}', fmt(t.want, 'sat')))}</p>
         <div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>`;
-      $('#spList', b).innerHTML = t.ps.map((x, i) => { const s = x.h?.status || 'expired'; return `<li><button class="splr" data-i="${i}" ${s === 'pending' ? '' : 'disabled'}><span><b dir="auto">${esc(x.name)}</b><small class="dim">${esc(fmt(x.amount, 'sat'))}</small></span><em class="pill ${s === 'done' ? 'p-done' : s === 'pending' ? 'p-open' : 'p-expired'}">${esc(I18N.t(s === 'done' ? 'Paid' : s === 'pending' ? 'Show request' : 'Expired'))}</em></button></li>`; }).join('');
+      $('#spList', b).innerHTML = t.ps.map((x, i) => { const s = x.h?.status || 'expired'; return `<li><button class="splr" data-i="${i}" ${s === 'pending' ? '' : 'disabled'}><span><b dir="auto" data-notr>${esc(x.name)}</b><small class="dim">${esc(fmt(x.amount, 'sat'))}</small></span><em class="pill ${s === 'done' ? 'p-done' : s === 'pending' ? 'p-open' : 'p-expired'}">${esc(I18N.t(s === 'done' ? 'Paid' : s === 'pending' ? 'Show request' : 'Expired'))}</em></button></li>`; }).join('');
       $$('#spList .splr', b).forEach((x) => (x.onclick = () => splitShare(sp, +x.dataset.i)));
       if (!done0 && t.paid === t.n) { done0 = true; FX.play('received'); FX.confetti($('#spHead', b), true); toast('Everyone paid'); }
     };
@@ -1636,7 +1639,7 @@ function mintsSheet(first = false) {
   const rows = S.mints.map((m) => `<li class="mint ${m.url === S.active ? 'act' : ''}">
       <button class="pick" data-u="${esc(m.url)}"><span class="mk" aria-hidden="true">${m.url === S.active ? '●' : '○'}</span>
       ${(() => { const u = (m.units || ['sat']).includes(S.unit) ? S.unit : 'sat', amt = st.hideAmounts ? HIDDEN : fmt(bal(m.url, u), u), long = amt.length > 12;
-        return `<span class="mt"><b>${esc(mintLabel(m))}</b><small>${esc(host(m.url))}${(m.units || []).length > 1 ? ' · ' + esc(m.units.map(unitLabel).join(' ')) : ''}</small>${long ? `<span class="mb">${esc(amt)}</span>` : ''}</span>
+        return `<span class="mt"><b data-notr>${esc(mintLabel(m))}</b><small>${esc(host(m.url))}${(m.units || []).length > 1 ? ' · ' + esc(m.units.map(unitLabel).join(' ')) : ''}</small>${long ? `<span class="mb">${esc(amt)}</span>` : ''}</span>
       ${long ? '<span></span>' : `<span class="mb">${esc(amt)}</span>`}`; })()}</button>
       <button class="info" data-u="${esc(m.url)}" aria-label="Details for ${esc(mintLabel(m))}">i</button></li>`).join('');
   const sugg = SUGGESTED.filter((s) => !mintOf(s.url)).map((s) => `<li><button class="sug" data-u="${esc(s.url)}"><b>+ ${esc(host(s.url))}</b><small>${esc(s.note)}</small></button></li>`).join('');
@@ -2069,7 +2072,7 @@ const SECTIONS = {
       const tdy = () => C.tidyPlan().then((plan) => {
         const el = $('#tdy', b); if (!el) return;
         if (!plan.length) { el.innerHTML = '<p class="dim small">Nothing to tidy up.</p>'; return; }
-        el.innerHTML = `<ul class="keys">${plan.map((x, i) => `<li><button data-i="${i}"><span class="mt"><b>${esc(mintLabel(mintOf(x.url)))}</b><small>${esc(`${x.count} notes → ${x.after}`)} · ${esc(x.fee ? `fee ${fmt(x.fee, x.unit)}` : 'no fee')}</small></span><span>Tidy</span></button></li>`).join('')}</ul>`;
+        el.innerHTML = `<ul class="keys">${plan.map((x, i) => `<li><button data-i="${i}"><span class="mt"><b data-notr>${esc(mintLabel(mintOf(x.url)))}</b><small>${esc(`${x.count} notes → ${x.after}`)} · ${esc(x.fee ? `fee ${fmt(x.fee, x.unit)}` : 'no fee')}</small></span><span>Tidy</span></button></li>`).join('')}</ul>`;
         $$('#tdy button', b).forEach((bt) => (bt.onclick = withBusy(bt, async () => {
           const x = plan[+bt.dataset.i];
           const r = await C.tidy(x.url, x.unit); render();
@@ -2332,7 +2335,7 @@ function backupRestoreSheet(onboarding) {
 // Kept with the wallet on this device (encrypted with the PIN lock, included in backup files).
 function contactsSheet(backTo) {
   const list = [...(S.contacts || [])].sort((a, b) => a.name.localeCompare(b.name));
-  sheet('Contacts', `${list.length ? `<ul class="menu">${list.map((c) => `<li><button data-id="${esc(c.id)}"><span class="mt"><b dir="auto">${esc(c.name)}</b><small dir="ltr">${esc(c.to.length > 42 ? c.to.slice(0, 26) + '…' + c.to.slice(-10) : c.to)}</small></span><span class="mchev" aria-hidden="true">${SVG_CHEV_R}</span></button></li>`).join('')}</ul>` : '<p class="dim">No contacts yet. Save someone here, or tap “Save as contact” after paying a Lightning address.</p>'}
+  sheet('Contacts', `${list.length ? `<ul class="menu">${list.map((c) => `<li><button data-id="${esc(c.id)}"><span class="mt"><b dir="auto" data-notr>${esc(c.name)}</b><small dir="ltr">${esc(c.to.length > 42 ? c.to.slice(0, 26) + '…' + c.to.slice(-10) : c.to)}</small></span><span class="mchev" aria-hidden="true">${SVG_CHEV_R}</span></button></li>`).join('')}</ul>` : '<p class="dim">No contacts yet. Save someone here, or tap “Save as contact” after paying a Lightning address.</p>'}
     <button class="btn primary wide" id="ctAdd">Add contact</button>`, (b) => {
     $$('.menu button', b).forEach((x) => (x.onclick = () => { const c = S.contacts.find((y) => y.id === x.dataset.id); if (c) contactEdit(c, () => contactsSheet(backTo)); }));
     $('#ctAdd', b).onclick = () => contactEdit({}, () => contactsSheet(backTo));
@@ -2376,7 +2379,7 @@ function exportSheet(activeOnly) {
   }
   const all = list.map((x) => x[2]).join('\n\n');
   sheet('Export', `<p class="warn">These tokens are your money. Anyone who sees them can spend them.</p>
-    ${list.length ? list.map(([m, u, t]) => `<p class="small"><b>${esc(mintLabel(m))}</b> · ${esc(fmt(sum(getProofs(m.url, u)), u))}</p>${armor(t)}`).join('') + '<button class="btn primary wide" id="cp">Copy all</button>' : '<p class="dim">Nothing to export.</p>'}`, (b) => {
+    ${list.length ? list.map(([m, u, t]) => `<p class="small"><b data-notr>${esc(mintLabel(m))}</b> · ${esc(fmt(sum(getProofs(m.url, u)), u))}</p>${armor(t)}`).join('') + '<button class="btn primary wide" id="cp">Copy all</button>' : '<p class="dim">Nothing to export.</p>'}`, (b) => {
     const cp = $('#cp', b); if (cp) cp.onclick = () => copy(all, 'Tokens copied');
   }, { back: activeOnly ? SECTIONS.advanced : SECTIONS.backup });
 }

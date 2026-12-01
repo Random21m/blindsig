@@ -952,7 +952,8 @@ export { fmt, host, getTokenMetadata };
 const NZ_PARALLEL = 3, NZ_QUEUE_MAX = 200;
 let nzActive = 0; const nzQueue = [];
 export function queueNutzap(ev) {
-  if (nzQueue.length >= NZ_QUEUE_MAX) return; // dropped events come back from the relay at the next start (they are not marked seen)
+  // a dropped event is not marked seen; remember how far back to look so a later one can't move the window past it
+  if (nzQueue.length >= NZ_QUEUE_MAX) { NZ.retryAt = Math.min(nzRetryAt(), ev.created_at); return; }
   nzQueue.push(ev); pumpNutzaps();
 }
 function pumpNutzaps() {
