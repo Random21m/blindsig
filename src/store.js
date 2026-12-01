@@ -65,8 +65,21 @@ function load() {
 }
 
 export const S = load();
-function normalize(s) {
-  s = Object.assign(blank(), s);
+// a saved state or backup file may be old, damaged or hand-edited: every top-level field must have
+// the shape the wallet expects (an array where it maps, an object where it looks things up), or the
+// first payment after loading it would throw half way through
+export function normalize(s) {
+  const b = blank();
+  s = Object.assign(blank(), s && typeof s === 'object' && !Array.isArray(s) ? s : {});
+  for (const k of Object.keys(b)) {
+    const want = b[k];
+    if (Array.isArray(want)) { if (!Array.isArray(s[k])) s[k] = want; }
+    else if (want && typeof want === 'object') { if (!s[k] || typeof s[k] !== 'object' || Array.isArray(s[k])) s[k] = want; }
+  }
+  // counters are whole numbers; anything else would derive the wrong secrets (NUT-13)
+  for (const [id, n] of Object.entries(s.counters)) { if (!Number.isSafeInteger(n) || n < 0) delete s.counters[id]; }
+  for (const [k, v] of Object.entries(s.proofs)) { if (!Array.isArray(v)) s.proofs[k] = []; }
+  if (typeof s.unit !== 'string' || !s.unit) s.unit = 'sat';
   s.settings = { ...DEFAULT_SETTINGS, ...(s.settings || {}) };
   return s;
 }
@@ -169,6 +182,9 @@ export async function unlock(pin) {
   const [k, ka] = await Promise.all([tryKey(pin, env), env.alt ? tryKey(pin, env.alt) : null]);
   if (!k && !ka) return false;
   const useAlt = !k && !!ka;
+  // already open: only confirm the PIN of the wallet that is open. Switching the slot here would
+  // seal the open wallet's state into the other one's place on the next save.
+  if (!lockedRaw && key) return useAlt ? slot === 'alt' : slot === 'main';
   if (lockedRaw) {
     const st = normalize(JSON.parse(await open_(useAlt ? ka : k, useAlt ? env.alt : lockedRaw)));
     for (const x of Object.keys(S)) delete S[x];
@@ -259,7 +275,9 @@ let wiped = false;
 export function save() {
   if (wiped) return false;
   queued = true;
-  if (!writing) writing = flush();
+  // the snapshot is taken at the end of the current tick, not right now: changes made together
+  // (ecash taken out of the wallet + the history entry that holds it) land in one write, or none
+  if (!writing) writing = Promise.resolve().then(flush);
   return true;
 }
 async function flush() {
@@ -295,10 +313,13 @@ export async function flushSave(force) {
   while (writing) await writing;
 }
 function writeRaw(text, secret) {
-  return new Promise((res) => {
+  return new Promise((res, rej) => {
     const ls = () => {
-      try { localStorage.setItem(KEY, text); } catch {}
-      // If IndexedDB write failed while saving an encrypted or newer state, clear stale IndexedDB copy
+      // nothing took the write (IndexedDB failed and localStorage is full or blocked): report it, so
+      // flush() tries again, and above all keep the older copy IndexedDB still holds. Deleting it
+      // here would leave no saved wallet at all.
+      try { localStorage.setItem(KEY, text); } catch (e) { return rej(e); }
+      // localStorage now holds the newer (or encrypted) state: clear the stale IndexedDB copy
       if (db) idbDel('state').finally(() => res());
       else res();
     };

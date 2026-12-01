@@ -8,8 +8,17 @@ import { bioOn, bioUnlock, bioLabel } from './bio.js';
 const t = (s) => I18N.t(s);
 const LOCK_KEY = KEY + '.lock'; // { fails, until } — wrong-PIN counter, kept outside the encrypted state
 
-function meta() { try { return JSON.parse(localStorage.getItem(LOCK_KEY)) || { fails: 0, until: 0 }; } catch { return { fails: 0, until: 0 }; } }
-function setMeta(m) { try { localStorage.setItem(LOCK_KEY, JSON.stringify(m)); } catch {} }
+// Also kept in memory: when localStorage can't be written (full, or blocked) the wait still applies
+// until the page is reloaded. Values are read as numbers, so a damaged entry can't lock the pad for
+// good ("wait NaN s") or switch the wait off.
+let mem = { fails: 0, until: 0 };
+const nn = (x) => (Number.isFinite(+x) && +x > 0 ? +x : 0);
+function meta() {
+  let m = null;
+  try { m = JSON.parse(localStorage.getItem(LOCK_KEY)); } catch {}
+  return { fails: Math.max(nn(m?.fails), mem.fails), until: Math.max(nn(m?.until), mem.until) };
+}
+function setMeta(m) { mem = { fails: nn(m.fails), until: nn(m.until) }; try { localStorage.setItem(LOCK_KEY, JSON.stringify(mem)); } catch {} }
 // 5 tries free, then a wait that doubles each time: 30 s, 1 min, 2 min … up to 1 hour
 function failed() {
   const m = meta(); m.fails = (m.fails || 0) + 1;
