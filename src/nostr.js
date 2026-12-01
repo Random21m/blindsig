@@ -140,6 +140,28 @@ C.setQuoteKeyProvider(() => {
   return ks;
 });
 
+// Like pool.querySync, but also says how many relays really answered (sent EOSE within the time).
+// querySync returns [] both for "nothing stored" and "nobody answered"; callers that act on an empty
+// result (publishing a replaceable wallet event) need to tell the two apart.
+export async function queryAnswered(urls, filter, ms = 6000) {
+  const found = new Map();
+  let answered = 0;
+  await Promise.all([...new Set(urls)].map(async (url) => {
+    try {
+      const r = await pool.ensureRelay(url, { connectionTimeout: ms });
+      await new Promise((res, rej) => {
+        let sub; const t = setTimeout(() => { try { sub?.close('timed out'); } catch {} rej(new Error('timed out')); }, ms);
+        sub = r.subscribe([filter], {
+          eoseTimeout: ms * 2, // our own timer decides; the library's fallback would count a silent relay as answered
+          onevent: (ev) => found.set(ev.id, ev),
+          oneose: () => { clearTimeout(t); answered++; try { sub.close(); } catch {} res(); },
+        });
+      });
+    } catch {}
+  }));
+  return { events: [...found.values()], answered };
+}
+
 export async function publish(ev, extra = []) {
   const targets = [...new Set([...relays(), ...remoteRelays(extra)])];
   const res = await Promise.allSettled(pool.publish(targets, ev));
