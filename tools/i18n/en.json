@@ -1154,5 +1154,6 @@
 "Code too large",
 "not every relay answered, try again when you are online",
 "the signer was changed, try again",
-"locked send could not be recovered"
+"locked send could not be recovered",
+"Gray"
 ]

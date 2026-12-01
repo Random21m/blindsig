@@ -1837,9 +1837,10 @@ const SETTING_NAMES = {
   auditor: 'Mint auditor', auditorUrl: 'Auditor URL', auditorApi: 'Auditor API URL', multinut: 'Multinut',
   nfcEncoding: 'NFC encoding', nfcQuick: 'Quick access to NFC', p2pkQuick: 'P2PK · Quick access', p2bk: 'Hide the key from the mint (P2BK)',
 };
+const THEMES = [['green', 'Green'], ['white', 'White'], ['amber', 'Amber'], ['orange', 'Burnt orange'], ['gray', 'Gray']];
 function settingValue(k, v) {
   if (typeof v === 'boolean') return `<span>${v ? 'On' : 'Off'}</span>`;
-  if (k === 'theme') return `<span>${esc({ green: 'Green', white: 'White', amber: 'Amber', orange: 'Burnt orange' }[v] || v)}</span>`;
+  if (k === 'theme') return `<span>${esc(Object.fromEntries(THEMES)[v] || v)}</span>`;
   if (k === 'lang') { const n = I18N.LANGS.find(([c]) => c === v); return n ? `<span data-notr>${esc(n[1])}</span>` : '<span>Phone’s language</span>'; }
   if (k === 'mintWarn') return `<span>${v ? esc(fmt(v, 'sat')) : 'Don’t warn me'}</span>`;
   if (k === 'nfcEncoding') return `<span>${esc({ text: 'Text', url: 'URL', binary: 'Binary' }[v] || v)}</span>`;
@@ -1988,7 +1989,6 @@ const SECTIONS = {
     }, { back });
   },
   appearance() {
-    const THEMES = [['green', 'Green'], ['white', 'White'], ['amber', 'Amber'], ['orange', 'Burnt orange']];
     sheet('Appearance', `<h3>Theme</h3>
       <div class="themes">${THEMES.map(([k, l]) => `<button class="th" data-th="${k}" aria-pressed="${st.theme === k}"><i class="sw sw-${k}"></i>${l}</button>`).join('')}</div>
       ${toggle('t_keypad', 'On-screen keypad', 'Use the built-in number pad for amounts.', st.keypad)}
