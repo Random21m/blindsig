@@ -125,6 +125,14 @@ async function open_(k, box) {
 }
 
 let lockedRaw = null; // encrypted envelope found at startup, waiting for the PIN
+// A tiny separate marker holds the revision last written, so a tab can tell cheaply, right before it writes,
+// whether another tab has saved since it loaded. (A tab frozen in the background, or one that sat on the PIN
+// pad while another worked, would otherwise write its old copy over newer ecash and counters.)
+const REVKEY = KEY + '.rev';
+const diskRev = () => { try { return Number(localStorage.getItem(REVKEY)) || 0; } catch { return 0; } };
+const markRev = (r) => { try { localStorage.setItem(REVKEY, String(r)); } catch {} };
+let conflictHandler = null;
+export const onWriteConflict = (f) => { conflictHandler = f; };
 let rev = 0; // monotonic save revision across IndexedDB & localStorage so stale store never wins
 // load the newest saved state before the rest of the app starts.
 // Returns { locked: true, pub } when a PIN must be entered first (then call unlock(pin)).
@@ -146,7 +154,7 @@ export async function initStore() {
     parsed = pIdb || pLs;
   }
   if (!parsed) return { locked: false };
-  rev = Math.max(Number(pIdb?.rev) || 0, Number(pLs?.rev) || 0);
+  rev = Math.max(Number(pIdb?.rev) || 0, Number(pLs?.rev) || 0, diskRev());
   if (parsed && parsed.enc === 1) {
     lockedRaw = parsed;
     env = { ...parsed }; delete env.iv; delete env.ct;
@@ -160,6 +168,16 @@ export async function initStore() {
   try { const st = normalize(parsed); for (const k of Object.keys(S)) delete S[k]; Object.assign(S, st); } catch {}
   if (db && (!pIdb || (Number(pLs?.rev) || 0) > (Number(pIdb?.rev) || 0)) && rawLs) save(); // migrate/sync localStorage -> IndexedDB
   return { locked: false };
+}
+async function refreshLocked() {
+  const rawIdb = db ? await idbGet('state') : undefined;
+  let rawLs = null; try { rawLs = localStorage.getItem(KEY); } catch {}
+  const ps = (s) => { if (s == null) return null; try { return JSON.parse(s); } catch { return null; } };
+  const cand = [ps(rawIdb), ps(rawLs)].filter((x) => x && x.enc === 1).sort((a, b) => (Number(b.rev) || 0) - (Number(a.rev) || 0))[0];
+  if (cand && (Number(cand.rev) || 0) > (Number(lockedRaw.rev) || 0)) {
+    lockedRaw = cand; env = { ...cand }; delete env.iv; delete env.ct;
+    rev = Math.max(rev, Number(cand.rev) || 0);
+  }
 }
 // Decoy PIN: a second, separate wallet sealed under its own PIN in env.alt { salt, chk, len, iv, ct }.
 // The PIN that's entered at startup decides which wallet opens; the other stays sealed and untouched.
@@ -186,6 +204,8 @@ export async function unlock(pin) {
   // seal the open wallet's state into the other one's place on the next save.
   if (!lockedRaw && key) return useAlt ? slot === 'alt' : slot === 'main';
   if (lockedRaw) {
+    // another tab may have saved while this one sat on the PIN pad: decrypt what is stored now, not what was read at start
+    try { await refreshLocked(); } catch {}
     const st = normalize(JSON.parse(await open_(useAlt ? ka : k, useAlt ? env.alt : lockedRaw)));
     for (const x of Object.keys(S)) delete S[x];
     Object.assign(S, st);
@@ -285,6 +305,8 @@ async function flush() {
   try {
     while (queued) {
       queued = false;
+      // another tab has saved since this one last wrote or loaded: stop, and never overwrite it
+      if (diskRev() > rev) { wiped = true; queued = false; try { conflictHandler?.(); } catch {} return; }
       try {
         rev += 1;
         S.rev = rev;
@@ -300,6 +322,7 @@ async function flush() {
           else out = JSON.stringify({ ...env, ...(await seal(key, json)) });
         } else if (env) continue; // still locked: never overwrite the encrypted state
         await writeRaw(out, !!env);
+        markRev(rev);
         lastOk = true;
       } catch (e) {
         lastOk = false;
@@ -343,7 +366,7 @@ export function freezeStore() { wiped = true; queued = false; }
 export async function wipeStore() {
   wiped = true; queued = false;
   while (writing) await writing;
-  try { localStorage.removeItem(KEY); localStorage.removeItem(KEY + '.lock'); } catch {}
+  try { localStorage.removeItem(KEY); localStorage.removeItem(KEY + '.lock'); localStorage.removeItem(REVKEY); } catch {}
   env = null; key = null; lockedRaw = null;
   if (db) await new Promise((res) => { const tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').delete('state'); tx.oncomplete = res; tx.onerror = res; });
 }

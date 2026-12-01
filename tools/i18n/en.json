@@ -1149,5 +1149,6 @@
 "invalid withdrawal limits",
 "invalid payment limits",
 "lock time must be in the future",
-"Change not recovered"
+"Change not recovered",
+"Some payments are still being settled with the mint. Try again in a few minutes."
 ]

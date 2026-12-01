@@ -10,7 +10,7 @@ import { decode as decodeBolt11 } from 'light-bolt11-decoder';
 import { UR, UREncoder, URDecoder } from '@gandlaf21/bc-ur';
 import {
   S, save, VERSION, DEFAULT_SETTINGS, getProofs, bal, total, sum, mintOf, mintLabel, host, esc, fmt, fmtParts, unitLabel,
-  toBase, isFiatUnit, decimals, fiatOf, FIAT_CURRENCIES, wipeStore, freezeStore, storageKind, pinOn, pinInfo, setPin, clearPin, setLockAfter,
+  toBase, isFiatUnit, decimals, fiatOf, FIAT_CURRENCIES, wipeStore, freezeStore, onWriteConflict, storageKind, pinOn, pinInfo, setPin, clearPin, setLockAfter,
   decoyOn, inDecoy, freshState, setDecoy, editDecoy, clearDecoy, isMainPin, isDecoyPin,
   encryptBackup, decryptBackup, replaceState, changedSettings, resetSettings,
 } from './store.js';
@@ -1734,7 +1734,7 @@ function mintDetails(url, back) {
   }, { back });
 }
 function removeMint(url, back) {
-  const m = mintOf(url), held = (m.units || ['sat']).reduce((t, u) => t + bal(url, u), 0);
+  const m = mintOf(url), held = (m.units || ['sat']).reduce((t, u) => t + bal(url, u), 0) || (C.mintBusy(url) ? 1 : 0); // payments still in progress count too
   sheet('Remove mint', `<p>${held ? `<span class="warnt">This mint still holds ecash for you.</span> Removing it deletes those proofs from this device. Move or spend them first.` : 'Remove this mint from your wallet?'}</p>
     ${held ? '<label class="chk"><input type="checkbox" id="ok"> I understand the ecash here will be lost</label>' : ''}
     <button class="btn wide danger" id="go" ${held ? 'disabled' : ''}>Remove ${esc(mintLabel(m))}</button>`, (b) => {
@@ -2380,6 +2380,10 @@ function newSeedSheet() {
         g.onclick = withBusy(g, async () => {
           const lg = $('#lg', b2); lg.hidden = false;
           locked = true; // from here on there is no way back until it has finished
+          // settle what is still waiting on the mint first: the notes made under the old seed would be lost
+          lg.textContent += '> checking for unfinished payments\n';
+          await C.recoverSwaps().catch(() => {}); await C.recoverOutputs().catch(() => {});
+          if (C.pendingRecovery()) { locked = false; throw new Error('Some payments are still being settled with the mint. Try again in a few minutes.'); }
           C.setSeed(m);
           try { await C.rekeyAll((s) => (lg.textContent += '> ' + s + '\n')); }
           catch (e) {
@@ -2627,6 +2631,8 @@ function blockTab() {
   freezeStore();
   $('#tabLock').hidden = false;
 }
+// another tab saved since this one loaded (this one was asleep, or sat on the PIN pad): give way, never overwrite it
+onWriteConflict(blockTab);
 if (chan) {
   chan.onmessage = (e) => {
     const d = e.data || {};

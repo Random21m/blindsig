@@ -162,8 +162,14 @@ async function doSync(gen) {
         if (gen !== signerGen) return;
         const local = getProofs(url, unit), have = new Set(local.map((p) => p.secret));
         const remoteProofs = new Map();
-        for (const e of evs) for (const p of e.proofs) if (validProof(p)) remoteProofs.set(p.secret, p);
-        const foreign = [...remoteProofs.values()].filter((p) => !have.has(p.secret));
+        // Our own earlier events can list proofs we have since sent or spent: those are gone from the balance on
+        // purpose (an offline send is only published by the next push), so only other apps' events add ecash here.
+        for (const e of evs) if (!mine.includes(e.id)) for (const p of e.proofs) if (validProof(p)) remoteProofs.set(p.secret, p);
+        let foreign = [...remoteProofs.values()].filter((p) => !have.has(p.secret));
+        if (foreign.length) { // and never ecash that a pending token or payment of ours is carrying
+          const inFlight = C.secretsInFlight(await C.walletFor(url, unit), url);
+          foreign = foreign.filter((p) => !inFlight.has(p.secret));
+        }
         let hasPending = false;
         if (foreign.length || taken || others) {
           if (!mintOf(url)) await C.addMint(url);

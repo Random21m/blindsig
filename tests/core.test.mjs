@@ -457,3 +457,21 @@ test('settleMelt: unrecovered change is not counted as a fee', async () => {
   console.warn = warn;
   assert.equal(h.changeLost, 2); assert.equal(h.fee, 0);
 });
+
+test('nutzapRefused: only a definite refusal by the mint gives a nutzap up', async () => {
+  globalThis.document ??= { addEventListener() {}, hidden: false }; globalThis.window ??= globalThis;
+  const Nn = await import('../src/nostr.js');
+  assert.equal(Nn.nutzapRefused(new MintOperationError(11001, 'Token already spent')), true);
+  assert.equal(Nn.nutzapRefused(new MintOperationError(10002, 'outputs have already been signed')), false, 'a counter clash is temporary');
+  assert.equal(Nn.nutzapRefused(new Error('Request timed out after 45000ms')), false);
+  assert.equal(Nn.nutzapRefused(new Error('Could not save the wallet on this device')), false);
+});
+test('settleAll: payments in flight are always checked, even behind many other pending items', async () => {
+  reset(); const checked = [];
+  const old = pendingMelt({ id: 'old-melt' });
+  const tokens = Array.from({ length: 40 }, (_, i) => ({ id: 't' + i, kind: 'ecash-in', status: 'pending', mint: MINT, unit: 'sat', token: 'x', ts: Date.now() - i }));
+  S.history = [...tokens, old];
+  C._wallets.set(`${MINT}|sat|main`, Promise.resolve({ ...meltWallet({ quote: { state: 'UNPAID' } }), async checkMeltQuoteBolt11() { checked.push('melt'); return { state: 'UNPAID' }; } }));
+  try { await C.settleAll({ invoices: false, sent: false }); } finally { C._wallets.delete(`${MINT}|sat|main`); }
+  assert.deepEqual(checked, ['melt']);
+});

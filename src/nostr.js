@@ -9,7 +9,7 @@ import { mnemonicToSeedSync } from '@scure/bip39';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import { decode as decodeBolt11 } from 'light-bolt11-decoder';
-import { PaymentRequest, PaymentRequestTransportType, decodePaymentRequest, getEncodedToken, getTokenMetadata, normalizeProofAmounts } from '@cashu/cashu-ts';
+import { PaymentRequest, PaymentRequestTransportType, decodePaymentRequest, getEncodedToken, getTokenMetadata, normalizeProofAmounts, isMintOperationError } from '@cashu/cashu-ts';
 import { S, save, getProofs, bal, total, mintOf, host, normUrl, fmt } from './store.js';
 import * as C from './core.js';
 
@@ -226,6 +226,10 @@ async function fullySatisfies(req, t, token) {
     return w.isPaymentRequestSatisfied(decodePaymentRequest(req.encoded), proofs, req.amount ? undefined : 1, { privkeys: S.p2pk.map((k) => k.priv) });
   } catch (e) { console.warn('payment request check', e); return false; }
 }
+// Give up on a nutzap only when the mint itself said no for good (already spent, not our key, bad proofs).
+// A timeout, a full disk, a counter clash after a restore or a busy mint is temporary: the nutzap would
+// otherwise be marked seen, never retried, and go back to the sender after a week.
+export const nutzapRefused = (e) => isMintOperationError(e) && !/already (been )?signed|rate|too many|try again|busy|unavailable/i.test(e?.message || '');
 const incomingBusy = new Set();
 async function incoming(token, req, payload) {
   if (incomingBusy.has(token) || S.history.some((h) => h.token === token)) return;
@@ -831,7 +835,7 @@ async function redeemNutzap(ev) {
     catch { return done(); } // malformed proof payload: mark done so it doesn't error forever
     let h;
     // a network hiccup: try again next time; anything else (spent, not our key, bad proofs): give up on it
-    try { h = await C.receiveEcash(t); } catch (e) { if (!/fetch|network|timeout|offline|\b(429|5\d\d)\b|too many|unavailable|overload|busy|try again/i.test(e.message || '')) done(); else { NZ.retryAt = Math.min(nzRetryAt(), ev.created_at); save(); } throw e; }
+    try { h = await C.receiveEcash(t); } catch (e) { if (nutzapRefused(e)) done(); else { NZ.retryAt = Math.min(nzRetryAt(), ev.created_at); save(); } throw e; }
     h.nutzap = { from: ev.pubkey, id: ev.id }; if (ev.content) h.memo = ev.content.slice(0, 140);
     done(); emit('nutzap', h);
   } finally { nzBusy.delete(ev.id); }
