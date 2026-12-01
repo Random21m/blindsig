@@ -1143,5 +1143,10 @@
 "Existing Nostr wallet event is unreadable; sync aborted.",
 "Could not decrypt your existing Nostr wallet event; sync aborted to protect your keys.",
 "your signing extension isn’t ready yet",
-"your chosen signer isn’t available"
+"your chosen signer isn’t available",
+"invalid amount",
+"unknown signer",
+"invalid withdrawal limits",
+"invalid payment limits",
+"lock time must be in the future"
 ]

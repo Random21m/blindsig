@@ -1143,3 +1143,8 @@
 1142	Stávající událost peněženky Nostr nelze dešifrovat, synchronizace byla zrušena na ochranu vašich klíčů.
 1143	Vaše podepisovací rozšíření ještě není připraveno
 1144	Vybraný podepisovatel není dostupný
+1145	Neplatná částka
+1146	Neznámý podepisovatel
+1147	Neplatné limity výběru
+1148	Neplatné limity platby
+1149	Čas zámku musí být v budoucnosti

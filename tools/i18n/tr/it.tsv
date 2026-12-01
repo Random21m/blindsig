@@ -1143,3 +1143,8 @@
 1142	Impossibile decifrare l’evento del portafoglio Nostr esistente; sincronizzazione annullata per proteggere le tue chiavi.
 1143	La tua estensione di firma non è ancora pronta
 1144	Il firmatario scelto non è disponibile
+1145	Importo non valido
+1146	Firmatario sconosciuto
+1147	Limiti di prelievo non validi
+1148	Limiti di pagamento non validi
+1149	L’ora di blocco deve essere nel futuro

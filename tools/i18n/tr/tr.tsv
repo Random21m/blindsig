@@ -1143,3 +1143,8 @@
 1142	Mevcut Nostr cüzdan olayının şifresi çözülemedi; anahtarlarınızı korumak için eşitleme iptal edildi.
 1143	İmzalama eklentiniz henüz hazır değil
 1144	Seçtiğiniz imzalayıcı kullanılamıyor
+1145	Geçersiz tutar
+1146	Bilinmeyen imzalayıcı
+1147	Geçersiz çekim limitleri
+1148	Geçersiz ödeme limitleri
+1149	Kilit zamanı gelecekte olmalı

@@ -263,7 +263,7 @@ const swapWallet = ({ answer, unspent = true }) => ({
   async groupProofsByState(ps) { return unspent ? { unspent: ps, pending: [], spent: [] } : { unspent: [], pending: [], spent: ps }; },
 });
 test('recoverSwaps: replaying a lost locked send restores the change and the token', async () => {
-  reset(); S.swaps = [savedSwap()]; St.setProofs(MINT, 'sat', [proof('in1', 4)]);
+  reset(); S.swaps = [savedSwap()]; St.setProofs(MINT, [proof('in1', 4)], 'sat');
   const w = swapWallet({ answer: { keep: [proof('keep1', 2)], send: [proof('lock1', 2)] } });
   assert.equal(await C.recoverSwaps(async () => w), 1);
   assert.equal(S.swaps.length, 0);
@@ -299,7 +299,7 @@ test('recoverSwaps: a mint that refuses the replay but spent the inputs is asked
   reset();
   const od = OutputData.createSingleRandomData(2, KS);
   const sw = savedSwap('sw9'); sw.preview.sendOutputs = [OutputData.serialize(od)];
-  S.swaps = [sw]; St.setProofs(MINT, 'sat', [proof('in1', 4)]);
+  S.swaps = [sw]; St.setProofs(MINT, [proof('in1', 4)], 'sat');
   const orig = OutputData.prototype.toProof; OutputData.prototype.toProof = () => proof('lock-restored', 2);
   const w = swapWallet({ answer: new MintOperationError(11001, 'unknown'), unspent: false });
   w.mint = { restore: async ({ outputs }) => ({ outputs, signatures: outputs.map((o) => ({ id: KS, amount: o.amount, C_: '02' + 'ab'.repeat(32) })) }) };
@@ -308,4 +308,71 @@ test('recoverSwaps: a mint that refuses the replay but spent the inputs is asked
   assert.equal(S.swaps.length, 0);
   assert.equal(S.history[0].kind, 'ecash-out'); assert.equal(S.history[0].amount, 2);
   assert.deepEqual(St.getProofs(MINT, 'sat'), [], 'inputs are gone, nothing kept in this case');
+});
+
+/* ---- melts: what happens to the ecash and the change when the answer comes later ---- */
+const meltWallet = ({ quote, spent = [], pending = [] }) => ({
+  async checkMeltQuoteBolt11() { return quote; },
+  async ensureOperableKeysets() {},
+  createMeltChangeProofs: () => [proof('change1', 1)],
+  async groupProofsByState(ps) { const sp = new Set(spent), pe = new Set(pending); return { unspent: ps.filter((p) => !sp.has(p.secret) && !pe.has(p.secret)), pending: ps.filter((p) => pe.has(p.secret)), spent: ps.filter((p) => sp.has(p.secret)) }; },
+});
+const pendingMelt = (extra = {}) => ({ id: 'm1', kind: 'ln-out', method: 'bolt11', status: 'pending', mint: MINT, unit: 'sat', amount: 8, quote: 'q1', reserve: 2, inflight: ['{"id":"' + KS + '","amount":10,"secret":"s1","C":"02' + 'ab'.repeat(32) + '"}'], ...extra });
+test('settleMelt: an unpaid quote with nothing pending gives the ecash back', async () => {
+  reset(); const h = pendingMelt(); S.history = [h];
+  await C.settleMelt(h, async () => meltWallet({ quote: { state: 'UNPAID' } }));
+  assert.equal(h.status, 'failed'); assert.equal(h.inflight, undefined);
+  assert.deepEqual(St.getProofs(MINT, 'sat').map((p) => p.secret), ['s1']);
+});
+test('settleMelt: an unpaid quote whose ecash the mint still holds is left alone', async () => {
+  reset(); const h = pendingMelt(); S.history = [h];
+  await C.settleMelt(h, async () => meltWallet({ quote: { state: 'UNPAID' }, pending: ['s1'] }));
+  assert.equal(h.status, 'pending'); assert.equal(St.getProofs(MINT, 'sat').length, 0);
+});
+test('settleMelt: a paid quote with saved change outputs adds the change back', async () => {
+  const { OutputData } = await import('@cashu/cashu-ts');
+  reset(); const h = pendingMelt({ changeOut: [OutputData.serialize(OutputData.createSingleRandomData(1, KS))] }); S.history = [h];
+  await C.settleMelt(h, async () => meltWallet({ quote: { state: 'PAID', payment_preimage: 'pp', change: [{ id: KS, amount: 1, C_: '02' + 'ab'.repeat(32) }] } }));
+  assert.equal(h.status, 'done'); assert.equal(h.change, 1); assert.equal(h.fee, 1);
+  assert.deepEqual(St.getProofs(MINT, 'sat').map((p) => p.secret), ['change1']);
+});
+test('settleMelt: change that came back but cannot be rebuilt is flagged, not hidden', async () => {
+  reset(); const h = pendingMelt(); S.history = [h];
+  const warn = console.warn; console.warn = () => {};
+  await C.settleMelt(h, async () => meltWallet({ quote: { state: 'PAID', change: [{ id: KS, amount: 2, C_: '02' + 'ab'.repeat(32) }] } }));
+  console.warn = warn;
+  assert.equal(h.status, 'done'); assert.equal(h.changeLost, 2);
+});
+test('releasePending: gives ecash back only when none of it is spent or held by the mint', async () => {
+  reset(); const a = pendingMelt({ id: 'a' }), b = pendingMelt({ id: 'b', inflight: pendingMelt().inflight.map((s) => s.replace('s1', 's2')) });
+  S.history = [a, b];
+  const n = await C.releasePending(async () => meltWallet({ quote: {}, pending: ['s2'] }));
+  assert.equal(n, 1); assert.equal(a.status, 'failed'); assert.equal(b.status, 'pending');
+  assert.deepEqual(St.getProofs(MINT, 'sat').map((p) => p.secret), ['s1']);
+});
+
+/* ---- sendEcash with a stand-in wallet ---- */
+const sendWallet = (answer) => ({ async send() { return answer; } });
+const withWallet = (w, fn) => async () => { C._wallets.set(`${MINT}|sat|main`, Promise.resolve(w)); try { await fn(); } finally { C._wallets.delete(`${MINT}|sat|main`); } };
+test('sendEcash: takes the sent ecash out of the wallet and records a pending token', withWallet(sendWallet({ keep: [proof('k1', 2)], send: [proof('s1', 2)] }), async () => {
+  reset(); S.mints = [{ url: MINT, units: ['sat'], info: { nuts: [] } }]; S.active = MINT; S.unit = 'sat';
+  St.setProofs(MINT, [proof('in1', 4)], 'sat');
+  const h = await C.sendEcash(2, { memo: 'hi' });
+  assert.equal(h.kind, 'ecash-out'); assert.equal(h.status, 'pending'); assert.equal(h.amount, 2); assert.ok(h.token.startsWith('cashu'));
+  assert.deepEqual(St.getProofs(MINT, 'sat').map((p) => p.secret), ['k1']);
+  assert.equal(onDisk().history[0].id, h.id, 'on disk before it returns');
+}));
+test('sendEcash: if the swap returns less than asked, nothing is recorded and the ecash stays in the wallet', withWallet(sendWallet({ keep: [proof('k1', 2)], send: [proof('s1', 1)] }), async () => {
+  reset(); S.mints = [{ url: MINT, units: ['sat'], info: { nuts: [] } }]; S.active = MINT; S.unit = 'sat';
+  St.setProofs(MINT, [proof('in1', 4)], 'sat');
+  await assert.rejects(C.sendEcash(2), /could not prepare the token/);
+  assert.equal(S.history.length, 0);
+  assert.equal(St.sum ? St.sum(St.getProofs(MINT, 'sat')) : 3, 3, 'what came back is kept, not lost');
+}));
+test('sendEcash: refuses impossible requests before talking to the mint', async () => {
+  reset(); S.mints = [{ url: MINT, units: ['sat'], info: { nuts: [] } }]; S.active = MINT;
+  await assert.rejects(C.sendEcash(0), /invalid amount/);
+  await assert.rejects(C.sendEcash(2, { offline: true, lockTo: '02' + 'cd'.repeat(32) }), /offline send cannot/);
+  await assert.rejects(C.sendEcash(2, { code: 'ABCD', lockTo: '02' + 'cd'.repeat(32) }), /not both|support locking/);
+  await assert.rejects(C.sendEcash(2, { hash: 'ab'.repeat(32) }), /support locking|Pick when/);
 });

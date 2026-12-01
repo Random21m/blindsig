@@ -1143,3 +1143,8 @@
 1142	Det gick inte att dekryptera den befintliga Nostr-plånboken; synkroniseringen avbröts för att skydda dina nycklar.
 1143	Ditt signeringstillägg är inte redo ännu
 1144	Den valda signeraren är inte tillgänglig
+1145	Ogiltigt belopp
+1146	Okänd signerare
+1147	Ogiltiga uttagsgränser
+1148	Ogiltiga betalningsgränser
+1149	Låstiden måste ligga i framtiden

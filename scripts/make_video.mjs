@@ -9,6 +9,9 @@
  *     MSEDGE_TTS_MODULE   path or name of msedge-tts      (default: "msedge-tts")
  *     PLAYWRIGHT_CORE     path or name of playwright-core (default: "playwright-core")
  *   CHROME_BIN (optional) overrides the Chromium binary Playwright launches.
+ * - Maintainers only: a run overwrites docs/blindsig-tour.mp4 and the thumbnail, and the output is not
+ *   reproducible (it holds timestamps). CI never rebuilds or checks it, so commit the result on its own.
+ *   The two variables above are loaded as code: only point them at packages you installed yourself.
  */
 import fs from "node:fs";
 import http from "node:http";
@@ -26,8 +29,15 @@ const CHROME_BIN = process.env.CHROME_BIN || undefined; // undefined: Playwright
 
 // resolved from this repo, or from the paths given in the environment (see the header)
 const require = createRequire(path.join(ROOT, "package.json"));
-const { MsEdgeTTS, OUTPUT_FORMAT } = require(process.env.MSEDGE_TTS_MODULE || "msedge-tts");
-const { chromium } = require(process.env.PLAYWRIGHT_CORE || "playwright-core");
+// an environment value must be a plain package name or an absolute path that exists
+const load = (envName, dflt) => {
+  const v = process.env[envName] || dflt;
+  if (!/^[@a-z0-9][\w@./-]*$/i.test(v) || (v.includes("/") && !v.startsWith("@") && !path.isAbsolute(v))) throw new Error(`${envName} must be a package name or an absolute path, got: ${v}`);
+  if (path.isAbsolute(v) && !fs.existsSync(v)) throw new Error(`${envName}: ${v} does not exist`);
+  try { return require(v); } catch (e) { throw new Error(`could not load ${v} (${envName || dflt}): ${e.message}. Install it somewhere and set ${envName}.`); }
+};
+const { MsEdgeTTS, OUTPUT_FORMAT } = load("MSEDGE_TTS_MODULE", "msedge-tts");
+const { chromium } = load("PLAYWRIGHT_CORE", "playwright-core");
 
 fs.mkdirSync(TMP, { recursive: true });
 

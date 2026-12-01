@@ -189,6 +189,7 @@ export async function recoverOutputs(getWallet = walletFor, ensureMint = listMin
 
 /* ---------------- wallets ---------------- */
 const wallets = new Map();
+export const _wallets = wallets; // for tests: put a stand-in wallet under `${mint}|${unit}|main`
 export function walletFor(url, unit = S.unit, seed = SEED, counters = counterSource) {
   const key = `${url}|${unit}|${seed === SEED ? 'main' : 'alt'}`;
   if (seed !== SEED) return makeWallet(url, unit, seed, counters);
@@ -1053,11 +1054,11 @@ export async function payInvoice(q, memo, url = S.active, unit = S.unit, method 
   }
   return h;
 }
-export async function settleMelt(h) {
+export async function settleMelt(h, getWallet = walletFor) {
   if (!(h.kind === 'ln-out' || h.kind === 'chain-out') || h.status !== 'pending' || busy.has(h.id)) return;
   busy.add(h.id);
   try {
-    const w = await walletFor(h.mint, h.unit);
+    const w = await getWallet(h.mint, h.unit);
     const q = h.method === 'onchain'
       ? await w.checkMeltQuoteOnchain(h.quote)
       : h.method === 'bolt12'
@@ -1081,6 +1082,9 @@ export async function settleMelt(h) {
           return;
         }
       }
+      // change came back but the outputs to rebuild it were never saved: it can't be claimed. Say so,
+      // instead of quietly counting it as spent.
+      if (nonZero.length && !h.changeOut && !h.change) { h.changeLost = sum(nonZero); console.warn('melt change could not be recovered', h.id); }
       if (h.reserve != null) h.fee = Math.max(0, h.reserve - (h.change || 0));
       h.status = 'done'; h.preimage = q.payment_preimage || ''; delete h.inflight; delete h.changeOut;
     }
@@ -1325,12 +1329,12 @@ export async function rekeyAll(log = () => {}) {
     });
   }
 }
-export async function releasePending() {
+export async function releasePending(getWallet = walletFor) {
   let n = 0;
   for (const h of S.history) if ((h.kind === 'ln-out' || h.kind === 'chain-out') && h.status === 'pending' && h.inflight && !busy.has(h.id)) {
     const proofs = deserializeProofs(h.inflight);
     let unspent = proofs;
-    try { unspent = (await (await walletFor(h.mint, h.unit)).groupProofsByState(proofs)).unspent; } catch { continue; } // can't reach the mint: don't guess
+    try { unspent = (await (await getWallet(h.mint, h.unit)).groupProofsByState(proofs)).unspent; } catch { continue; } // can't reach the mint: don't guess
     if (unspent.length < proofs.length) continue; // the mint is still paying (or paid): leave it to settle
     if (h.status !== 'pending' || !h.inflight || busy.has(h.id)) continue; // settled, or started, while we asked
     addProofs(h.mint, unspent, h.unit); delete h.inflight; delete h.changeOut; h.status = 'failed'; n++;
