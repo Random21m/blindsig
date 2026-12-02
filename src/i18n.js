@@ -91,7 +91,7 @@ export function translateTree(root) {
   root.querySelectorAll('[placeholder],[aria-label]').forEach(doAttrs);
   if (root.closest(SKIP)) return;
   const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
-    acceptNode: (n) => (n.nodeType === 1 && n.matches(SKIP) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+    acceptNode: (n) => (n.nodeType === 1 && /** @type {Element} */ (n).matches(SKIP) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
   });
   let n;
   while ((n = w.nextNode())) if (n.nodeType === 3 && n.nodeValue.trim()) doText(n);

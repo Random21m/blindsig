@@ -16,7 +16,8 @@ import * as N from './nostr.js';
 const NIP60_DEF = () => ({ enabled: false, events: {}, sig: {}, bal: {}, lastSync: 0, lastError: '' });
 S.nip60 = Object.assign(NIP60_DEF(), S.nip60 && typeof S.nip60 === 'object' ? S.nip60 : {});
 const ensureW = () => (S.nip60 && typeof S.nip60 === 'object' ? S.nip60 : (S.nip60 = NIP60_DEF()));
-const W = new Proxy({}, { get: (_, p) => ensureW()[p], set: (_, p, v) => { ensureW()[p] = v; return true; }, deleteProperty: (_, p) => delete ensureW()[p], has: (_, p) => p in ensureW() });
+/** @type {ReturnType<typeof NIP60_DEF> & Record<string, any>} */
+const W = /** @type {any} */ (new Proxy({}, { get: (_, p) => ensureW()[p], set: (_, p, v) => { ensureW()[p] = v; return true; }, deleteProperty: (_, p) => delete ensureW()[p], has: (_, p) => p in ensureW() }));
 const now = () => Math.floor(Date.now() / 1000);
 const CHUNK = 100; // proofs per token event: keeps events well under relay size limits
 const k2 = (url, unit) => `${url}|${unit}`;

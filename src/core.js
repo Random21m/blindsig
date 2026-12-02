@@ -217,6 +217,7 @@ export function walletFor(url, unit = S.unit, seed = SEED, counters = counterSou
 async function makeWallet(url, unit, seed, counters) {
   const c = (S.mintCache ||= {})[url];
   const auth = mintNeedsAuth(url) ? await authFor(url) : undefined;
+  /** @type {Wallet & { authed?: boolean, fromCache?: boolean }} */
   const w = new Wallet(url, { unit, bip39seed: seed, counterSource: counters, ...(auth ? { authProvider: auth } : {}) });
   w.authed = !!auth;
   // offline (or the mint is down): carry on with the keys we saved last time, so offline sends and
@@ -266,7 +267,7 @@ async function authFor(url) {
       // the record is looked up each time: logging out deletes it, and a new login starts a fresh one
       const recNow = () => ((S.mintAuth ||= {})[url] ||= {});
       const oidc = new OIDCAuth(cfg.discovery, { clientId: cfg.client || 'cashu-client', requestTimeout: 15000, onTokens: (t) => { const r = recNow(); if (t.refresh_token) r.refresh = t.refresh_token; delete r.expired; save(); } });
-      am.attachOIDC(oidc); am.oidc = oidc;
+      am.attachOIDC(oidc); /** @type {any} */ (am).oidc = oidc;
       // a login provider that doesn't answer mustn't hold up the wallet: spare tokens still work
       if (rec.refresh) {
         try { await Promise.race([oidc.refresh(rec.refresh), new Promise((_, no) => setTimeout(() => no(new Error('login provider timed out')), 15000))]); }
@@ -561,6 +562,7 @@ export async function compactToken(token) {
 
 // blind: hide the lock's keys from the mint (P2BK, NUT-28). The receiver's wallet must support it.
 // code: lock with a code instead (HTLC); hash: lock to someone else's hash (their preimage claims it)
+/** @param {number} amount @param {{ memo?: string, lockTo?: string, returnAfter?: number | null, offline?: boolean, keysetId?: string, blind?: boolean, code?: string, hash?: string, mint?: string, unit?: string }} [opts] */
 export async function sendEcash(amount, { memo, lockTo, returnAfter, offline, keysetId, blind, code, hash, mint, unit: unitOpt } = {}) {
   const url = mint || S.active, unit = unitOpt || S.unit;
   if (!okAmount(amount)) throw new Error('invalid amount');
@@ -710,6 +712,7 @@ export async function recoverSwaps(getWallet = walletFor) {
   } finally { recoveringSwaps = false; }
   return n;
 }
+/** @param {any} t @param {{ code?: string }} [opts] */
 export async function receiveEcash(t, { code } = {}) {
   await addMint(t.mint);
   const w = await walletFor(t.mint, t.unit);
@@ -1191,7 +1194,7 @@ export async function payMultinut(invoice, parts, unit = S.unit) {
   const results = await Promise.allSettled(quotes.map(([url, q]) => payInvoice(q, 'multinut', url, unit)));
   const failed = results.filter((r) => r.status === 'rejected');
   if (failed.length) throw failed[0].reason;
-  return results.map((r) => r.value);
+  return results.map((r) => /** @type {PromiseFulfilledResult<any>} */ (r).value);
 }
 // a move between your own mints: both sides are marked `internal` so summaries don't count them
 // as money in or out. maxFeePct: give up (before paying) if the Lightning fee would be higher
@@ -1238,6 +1241,7 @@ export function spreadPlan(limit) {
   return { from: src.m.url, have: src.b, moves, left: Math.max(0, excess), noOthers: !dests.length };
 }
 // carry out a plan, one move at a time; onStep(move, result|error)
+/** @param {any} plan @param {{ maxFeePct?: number, onStep?: (mv: any, r: any, e?: any) => void }} [opts] */
 export async function spreadRun(plan, { maxFeePct = 0, onStep } = {}) {
   let moved = 0;
   for (const mv of plan.moves) {
@@ -1374,6 +1378,7 @@ export function secretsInFlight(w, url) {
   return out;
 }
 // restore ecash from a seed (current one by default) into this wallet
+/** @param {string} url @param {string} [mnemonic] @param {(msg: string) => void} [log] */
 export async function restoreMint(url, mnemonic = S.mnemonic, log = () => {}) {
   const foreign = mnemonic !== S.mnemonic;
   const seed = foreign ? mnemonicToSeedSync(mnemonic) : SEED;
@@ -1426,6 +1431,7 @@ export async function restoreMint(url, mnemonic = S.mnemonic, log = () => {}) {
   return totals;
 }
 // move every balance onto fresh outputs (used after generating a new seed)
+/** @param {(msg: string) => void} [log] */
 export async function rekeyAll(log = () => {}) {
   let firstErr = null;
   for (const m of S.mints) for (const unit of m.units || ['sat']) {

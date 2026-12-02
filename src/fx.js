@@ -145,7 +145,7 @@ export function buzz(kind) {
 addEventListener('touchstart', () => {}, { passive: true });
 addEventListener('pointerdown', (e) => {
   if (e.button > 0) return;
-  const k = e.target.closest?.('button:not(:disabled),[role=button]');
+  const k = /** @type {Element | null} */ (e.target)?.closest?.('button:not(:disabled),[role=button]');
   if (!k || k.classList.contains('ro')) return;
   k.classList.add('down');
   const t0 = performance.now(), x0 = e.clientX, y0 = e.clientY, pid = e.pointerId;

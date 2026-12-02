@@ -16,9 +16,9 @@ async function resolver(question) {
   const q = packet.encode({
     type: 'query', id: 0, flags: packet.RECURSION_DESIRED | packet.CHECKING_DISABLED,
     questions: [{ type: question.getTypeName(), name: question.name.replace(/\.$/, '') || '.', class: 'IN' }],
-    additionals: [{ type: 'OPT', name: '.', udpPayloadSize: 4096, flags: packet.DNSSEC_OK }],
+    additionals: [/** @type {any} */ ({ type: 'OPT', name: '.', udpPayloadSize: 4096, flags: packet.DNSSEC_OK })],
   });
-  const r = await fetch(DOH, { method: 'POST', headers: { 'content-type': 'application/dns-message', accept: 'application/dns-message' }, body: q, cache: 'no-store', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(15000) });
+  const r = await fetch(DOH, { method: 'POST', headers: { 'content-type': 'application/dns-message', accept: 'application/dns-message' }, body: /** @type {BodyInit} */ (/** @type {unknown} */ (q)), cache: 'no-store', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(15000) });
   if (!r.ok) throw new Error('DNS lookup failed (' + r.status + ')');
   const buf = await r.arrayBuffer();
   if (buf.byteLength > 1 << 20) throw new Error('DNS answer too large');
@@ -40,6 +40,7 @@ export const parseName = (s) => {
 };
 const okDnsName = (s) => typeof s === 'string' && s.length > 1 && s.length <= 254 && /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)+\.?$/i.test(s) && s.replace(/\.$/, '').split('.').every((l) => l.length >= 1 && l.length <= 63);
 // returns the bitcoin: URI for the name, or throws with a reason
+/** @param {string} input @param {{ lookUp?: typeof dnssecLookUp, resolve?: typeof resolver, date?: any, trustAnchors?: any }} [options] */
 export async function resolve(input, { lookUp = dnssecLookUp, resolve: res = resolver, date, trustAnchors } = {}) {
   const n = parseName(input);
   if (!n) throw new Error('not a ₿name@domain');

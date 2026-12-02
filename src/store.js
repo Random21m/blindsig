@@ -365,6 +365,7 @@ export async function flushSave(force) {
   return lastOk && !wiped;
 }
 function writeRaw(text, secret) {
+  /** @type {Promise<void>} */
   return new Promise((res, rej) => {
     const ls = () => {
       // nothing took the write (IndexedDB failed and localStorage is full or blocked): report it, so

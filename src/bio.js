@@ -13,28 +13,28 @@ export const bioOn = () => !!bioInfo();
 export const bioLabel = () => (/iP(hone|ad|od)|Macintosh/.test(navigator.userAgent) ? 'Face ID or Touch ID' : 'fingerprint or face unlock');
 
 async function prf(id, salt) {
-  const cred = await navigator.credentials.get({ publicKey: {
+  const cred = /** @type {PublicKeyCredential | null} */ (await navigator.credentials.get({ publicKey: {
     challenge: rnd(32), rpId: location.hostname, userVerification: 'required', timeout: 60000,
     allowCredentials: [{ type: 'public-key', id: unb64(id) }],
     extensions: { prf: { eval: { first: unb64(salt) } } },
-  } });
-  const out = cred?.getClientExtensionResults?.().prf?.results?.first;
+  } }));
+  const out = /** @type {any} */ (cred?.getClientExtensionResults?.())?.prf?.results?.first;
   if (!out) throw new Error('no-prf');
   return aesKey(new Uint8Array(out));
 }
 // turn on: make a passkey, then seal the (already checked) PIN with its PRF key
 export async function bioEnroll(pin) {
   const salt = b64(rnd(32));
-  const cred = await navigator.credentials.create({ publicKey: {
+  const cred = /** @type {PublicKeyCredential | null} */ (await navigator.credentials.create({ publicKey: {
     rp: { name: 'blindsig', id: location.hostname },
     user: { id: rnd(16), name: 'blindsig', displayName: 'blindsig wallet' },
     challenge: rnd(32), timeout: 60000,
     pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
     authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'preferred', userVerification: 'required' },
     extensions: { prf: { eval: { first: unb64(salt) } } },
-  } });
+  } }));
   if (!cred) throw new Error('cancelled');
-  const ext = cred.getClientExtensionResults?.().prf;
+  const ext = /** @type {any} */ (cred.getClientExtensionResults?.())?.prf;
   if (ext && ext.enabled === false) throw new Error('no-prf');
   const id = b64(cred.rawId);
   // some phones give the secret right away, others only on the first use
