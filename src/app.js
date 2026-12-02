@@ -55,7 +55,7 @@ function niceErr(e) {
   if (/failed to fetch|networkerror|load failed/i.test(m)) return 'Mint unreachable. Check your connection.';
   if (/not enough|insufficient/i.test(m)) return 'Not enough balance, including fees.';
   if (/already spent|token already/i.test(m)) return 'That ecash was already claimed.';
-  if (/outputs have already been signed/i.test(m)) return 'Counter clash. Bump keyset counters in Advanced settings.';
+  if (/outputs (have )?already (been )?signed/i.test(m)) return 'This wallet is out of sync with the mint, maybe because it is also open on another device. Try again. If it keeps failing, see Advanced settings.';
   if (/blind auth|clear auth|auth token|authenticat/i.test(m)) return 'This mint needs you to log in. Open its details under Mints and tap Log in.';
   return m.length > 160 ? m.slice(0, 160) + '…' : m;
 }
@@ -1854,7 +1854,7 @@ const SETTING_NAMES = {
   auditor: 'Mint auditor', auditorUrl: 'Auditor URL', auditorApi: 'Auditor API URL', multinut: 'Multinut',
   nfcEncoding: 'NFC encoding', nfcQuick: 'Quick access to NFC', p2pkQuick: 'P2PK · Quick access', p2bk: 'Hide the key from the mint (P2BK)',
 };
-const THEMES = [['green', 'Green'], ['white', 'White'], ['amber', 'Amber'], ['orange', 'Burnt orange'], ['gray', 'Gray']];
+const THEMES = [['green', 'Default'], ['bitcoin', 'Bitcoin'], ['nuts', 'Nuts'], ['sky', 'Sky'], ['zap', 'Zap'], ['gray', 'Gray']];
 function settingValue(k, v) {
   if (typeof v === 'boolean') return `<span>${v ? 'On' : 'Off'}</span>`;
   if (k === 'theme') return `<span>${esc(Object.fromEntries(THEMES)[v] || v)}</span>`;
