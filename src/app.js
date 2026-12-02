@@ -25,7 +25,7 @@ import * as CH from './chart.js';
 import * as GIFT from './gift.js';
 
 // the developer's Lightning address, for tips (Settings → About)
-const TIP_ADDR = 'npub1t5nvfnlmegsqkqegcpnyek4qf4fc2f2gx2t4lm88h2kq22plpmxqdhgpa9@npub.cash';
+const TIP_ADDR = 'random21m@breez.cash';
 const SUGGESTED = [
   { url: 'https://testnut.cashu.space', note: 'Test mint. Fake sats, invoices pay themselves.' },
   { url: 'https://mint.minibits.cash/Bitcoin', note: 'Minibits. Real sats.' },
