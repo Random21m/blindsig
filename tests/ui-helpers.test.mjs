@@ -13,6 +13,7 @@ globalThis.MutationObserver ||= class { observe() {} disconnect() {} };
 
 const { splitStats, vaultLeft, splitGift, giftMemo, isGiftMemo, LNADDR, seasonDesign } = await import('../src/cards-ui.js');
 const { valueThen, monthTotals, monthKey, counted, csvCell, fiatMoney } = await import('../src/history-ui.js');
+const { mintRowUnit } = await import('../src/mints-ui.js');
 const { settingValue, easyPin } = await import('../src/settings-ui.js');
 
 test.after(() => { intervals.forEach(clearInterval); globalThis.setInterval = realSetInterval; });
@@ -87,6 +88,14 @@ test('history helpers compute valueThen, monthTotals, and escape CSV formulas', 
   assert.equal(csvCell('-42.5'), '-42.5');
   assert.equal(csvCell('normal, value'), '"normal, value"');
   assert.ok(fiatMoney(12.34, 'BADCUR').includes('BADCUR'));
+});
+
+test('mintRowUnit falls back to a mint’s own first unit instead of sat', () => {
+  assert.equal(mintRowUnit({ units: ['tih'] }, 'sat'), 'tih');
+  assert.equal(mintRowUnit({ units: ['usd', 'eur'] }, 'sat'), 'usd');
+  assert.equal(mintRowUnit({ units: ['sat', 'usd'] }, 'usd'), 'usd');
+  assert.equal(mintRowUnit({ units: [] }, 'sat'), 'sat');
+  assert.equal(mintRowUnit({}, 'usd'), 'sat');
 });
 
 test('settings helpers reject trivial PINs and render escaped setting values', () => {
