@@ -62,12 +62,14 @@ function niceErr(e) {
 function withBusy(btn, fn) {
   return async (...a) => {
     if (btn.disabled) return;
-    // keep the button's name for screen readers while the spinner replaces its text
+    // keep the button's name for screen readers and its width so neighbors don't jump while spinning
     const html = btn.innerHTML, label = btn.getAttribute('aria-label'), name = label || btn.textContent.trim();
+    const prevMinW = btn.style.minWidth;
+    if (btn.offsetWidth) btn.style.minWidth = btn.offsetWidth + 'px';
     btn.disabled = true; btn.setAttribute('aria-busy', 'true'); if (name) btn.setAttribute('aria-label', name); btn.innerHTML = '<span class="spin"></span>';
     try { await fn(...a); } catch (e) { console.error(e); toast(niceErr(e), 'err'); FX.fail(btn); } finally {
       if (btn.isConnected) {
-        btn.disabled = false; btn.innerHTML = html; btn.removeAttribute('aria-busy');
+        btn.disabled = false; btn.innerHTML = html; btn.style.minWidth = prevMinW; btn.removeAttribute('aria-busy');
         if (label === null) btn.removeAttribute('aria-label'); else btn.setAttribute('aria-label', label);
       }
     }
@@ -123,14 +125,27 @@ function amountField(id, hint, unit = S.unit) {
 function bindKeypads(b) {
   $$('.kp', b).forEach((kp) => {
     const inp = $('#' + kp.dataset.for, b);
-    kp.onclick = (e) => {
-      const k = e.target.closest('button')?.dataset.k; if (!k) return;
+    const press = (k) => {
+      if (!k) return;
       let v = inp.value;
       if (k === '⌫') v = v.slice(0, -1);
       else if (k === '.') { if (!v.includes('.')) v = (v || '0') + '.'; }
       else if (v.replace('.', '').length < 12) { if (v.includes('.') && v.split('.')[1].length >= 2) return FX.shake(inp.closest('.amt')); v = v === '0' ? k : v + k; }
       else return FX.shake(inp.closest('.amt'));
       inp.value = v; inp.dispatchEvent(new Event('input'));
+    };
+    let lastPd = 0;
+    kp.addEventListener('pointerdown', (e) => {
+      if (e.button > 0) return;
+      const k = e.target.closest('button')?.dataset.k;
+      if (!k) return;
+      e.preventDefault();
+      lastPd = performance.now();
+      press(k);
+    });
+    kp.onclick = (e) => {
+      if (e.detail > 0 && performance.now() - lastPd < 500) return;
+      press(e.target.closest('button')?.dataset.k);
     };
   });
   $$('.amt input', b).forEach((i) => i.addEventListener('input', () => {
@@ -366,7 +381,7 @@ function render() {
   const shown = list.slice(0, logLimit);
   $('#moreHist').hidden = list.length <= logLimit;
   $$('#logTabs button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.f === logFilter));
-  $('#hist').innerHTML = shown.map((h) => {
+  const nextHistHtml = shown.map((h) => {
     const out = h.kind.endsWith('out');
     const [verb, via] = kindOf(h);
     const open = h.kind === 'ecash-out' && h.status === 'pending';
@@ -385,6 +400,8 @@ function render() {
       <span class="rt"><b>${verb} · ${via}</b><small><span>${stamp(h.ts)}</span>${sub ? ' · <span dir="auto" data-notr>' + esc(sub) + '</span>' : ''}</small></span>
       <span class="ra"><span class="amtv ${out ? 'out' : 'in'}">${st.hideAmounts ? HIDDEN : (out ? '−' : '+') + esc(fmt(h.amount, h.unit || 'sat'))}</span>${stx ? `<em class="pill p-${h.vault && h.status === 'pending' ? 'vault' : open || claim ? 'open' : esc(h.status)}">${esc(stx)}</em>` : ''}</span></button></li>`;
   }).join('');
+  const histKey = I18N.lang + '\0' + nextHistHtml;
+  if (histKey !== lastHistHtml) { lastHistHtml = histKey; $('#hist').innerHTML = nextHistHtml; }
   $('#empty').hidden = list.length > 0;
   $('#sumBtn').hidden = !S.history.some(counted);
   if (splitRefresh) splitRefresh();
@@ -406,16 +423,17 @@ async function bigOk(amount, unit = S.unit) {
 // hidden amounts (like cashu.me): tap the balance to switch
 const HIDDEN = '••••';
 // history search: notes, memos, amounts (as shown and as plain digits), kind, status and mint
-let histQ = '';
+let histQ = '', lastHistHtml = null;
 function searchText(h) {
   const [verb, via] = (KIND[h.kind] && kindOf(h)) || ['', ''];
   return [I18N.t(verb), I18N.t(via), verb, via, h.note, h.memo, fmt(h.amount || h.received || 0, h.unit || 'sat'), String(h.amount || h.received || 0), I18N.t(STATUS[h.status] || ''), host(h.mint || '')].filter(Boolean).join(' ').toLowerCase();
 }
 
 /* ================= sheet system ================= */
-let open = false, locked = false, onClose = null, lastFocus = null, flushNote = null;
+let open = false, locked = false, onClose = null, lastFocus = null, flushNote = null, closeTimer = null, ignorePop = 0;
 function sheet(title, html, mount, opts = {}) {
   locked = !!opts.locked; shownDetail = null;
+  clearTimeout(closeTimer); closeTimer = null;
   if (flushNote) { const f = flushNote; flushNote = null; f(); }
   if (onClose) { const f = onClose; onClose = null; f(); }
   const body = $('#sheetBody');
@@ -423,7 +441,9 @@ function sheet(title, html, mount, opts = {}) {
   const x = $('.x', body); if (x) x.onclick = () => closeSheet();
   const bk = $('.back', body); if (bk) bk.onclick = opts.back;
   if (!open) {
-    history.pushState({ sheet: 1 }, ''); open = true; $('#sheet').hidden = false; requestAnimationFrame(() => $('#sheet').classList.add('on'));
+    history.pushState({ sheet: 1 }, ''); open = true;
+    const sh = $('#sheet');
+    sh.hidden = false; void sh.offsetWidth; sh.classList.add('on');
     // keyboard and screen readers stay inside the panel; the page behind is out of reach until it closes
     lastFocus = document.activeElement; $('.app').inert = true;
   }
@@ -441,11 +461,12 @@ function closeSheet(fromPop) {
   $('.app').inert = false;
   if (lastFocus?.isConnected) lastFocus.focus({ preventScroll: true }); lastFocus = null;
   $('#sheet').classList.remove('on');
-  setTimeout(() => { if (!open) { $('#sheet').hidden = true; $('#sheetBody').innerHTML = ''; } }, 220);
-  if (!fromPop) history.back();
+  clearTimeout(closeTimer);
+  closeTimer = setTimeout(() => { closeTimer = null; if (!open) { $('#sheet').hidden = true; $('#sheetBody').innerHTML = ''; } }, 240);
+  if (!fromPop) { ignorePop++; history.back(); }
   render();
 }
-addEventListener('popstate', () => { if (open) closeSheet(true); });
+addEventListener('popstate', () => { if (ignorePop > 0) { ignorePop--; return; } if (open) closeSheet(true); });
 addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (!$('#scanner').hidden) stopScan(); else closeSheet(); } });
 
 const seg = (items, which) => `<div class="seg" role="group">${items.map(([k, l]) => `<button data-t="${k}" aria-pressed="${k === which}">${l}</button>`).join('')}</div>`;

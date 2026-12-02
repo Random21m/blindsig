@@ -140,15 +140,41 @@ export function buzz(kind) {
 }
 
 // iPhone only shows :active (pressed) styles when the page listens for touches, and even then a
-// quick tap can miss it, so keypad keys also get a "down" class for the length of the press
+// quick tap can miss it, so all interactive buttons get a crisp "down" state on pointerdown that
+// cancels immediately if the finger starts scrolling.
 addEventListener('touchstart', () => {}, { passive: true });
 addEventListener('pointerdown', (e) => {
-  const k = e.target.closest?.('.kp button');
-  if (!k) return;
+  if (e.button > 0) return;
+  const k = e.target.closest?.('button:not(:disabled),[role=button]');
+  if (!k || k.classList.contains('ro')) return;
   k.classList.add('down');
-  const t0 = performance.now();
-  const up = () => { setTimeout(() => k.classList.remove('down'), Math.max(0, 110 - (performance.now() - t0))); removeEventListener('pointerup', up, true); removeEventListener('pointercancel', up, true); };
-  addEventListener('pointerup', up, true); addEventListener('pointercancel', up, true);
+  const t0 = performance.now(), x0 = e.clientX, y0 = e.clientY, pid = e.pointerId;
+  let done = false;
+  const clean = () => {
+    removeEventListener('pointermove', onMove, true);
+    removeEventListener('pointerup', onUp, true);
+    removeEventListener('pointercancel', onCancel, true);
+    k.removeEventListener('pointerleave', onLeave);
+  };
+  const onCancel = (ev) => {
+    if (done || (ev?.pointerId != null && ev.pointerId !== pid)) return;
+    done = true; clean(); k.classList.remove('down');
+  };
+  const onMove = (ev) => {
+    if (ev.pointerId !== pid) return;
+    if (Math.hypot(ev.clientX - x0, ev.clientY - y0) > 10) onCancel(ev);
+  };
+  const onLeave = (ev) => { if (ev.pointerType === 'mouse') onCancel(ev); };
+  const onUp = (ev) => {
+    if (done || ev.pointerId !== pid) return;
+    done = true; clean();
+    const wait = Math.max(0, 65 - (performance.now() - t0));
+    if (wait) setTimeout(() => k.classList.remove('down'), wait); else k.classList.remove('down');
+  };
+  addEventListener('pointermove', onMove, true);
+  addEventListener('pointerup', onUp, true);
+  addEventListener('pointercancel', onCancel, true);
+  k.addEventListener('pointerleave', onLeave);
 }, { capture: true, passive: true });
 
 /* ---------------- motion ---------------- */

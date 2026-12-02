@@ -63,8 +63,8 @@ export function pinPad(root, { len = 6, title, sub = '', onPin, extra = '', lenS
     msg(typeof r === 'string' ? r : '', true);
     wait();
   }
-  root.querySelector('.pkp').onclick = (e) => {
-    const k = e.target.closest('button')?.dataset.k;
+  const pkp = root.querySelector('.pkp');
+  const press = (k) => {
     if (!k || busy) return;
     if (k !== '⌫' && wait()) return FX.fail(D);
     if (k === '⌫') pin = pin.slice(0, -1);
@@ -72,6 +72,19 @@ export function pinPad(root, { len = 6, title, sub = '', onPin, extra = '', lenS
     draw();
     if (M.classList.contains('bad') && pin.length) msg('');
     if (pin.length === len) submit();
+  };
+  let lastPd = 0;
+  pkp.addEventListener('pointerdown', (e) => {
+    if (e.button > 0) return;
+    const k = e.target.closest('button')?.dataset.k;
+    if (!k) return;
+    e.preventDefault();
+    lastPd = performance.now();
+    press(k);
+  });
+  pkp.onclick = (e) => {
+    if (e.detail > 0 && performance.now() - lastPd < 500) return;
+    press(e.target.closest('button')?.dataset.k);
   };
   // a hardware keyboard works too
   root._key = (e) => {
