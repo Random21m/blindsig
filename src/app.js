@@ -194,7 +194,7 @@ const RETURN_AFTER = [[0, 'Never'], [3600e3, '1 hour'], [864e5, '1 day'], [7 * 8
 const keyContacts = () => (S.contacts || []).map((c) => ({ ...c, npub: (String(c.to).match(/^(npub1[02-9ac-hj-np-z]+)(@|$)/i) || [])[1] })).filter((c) => c.npub);
 const whenShort = (ts) => new Date(ts).toLocaleString(I18N.dateLocale(), { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 const isGiftMemo = (m) => /^🎁/u.test(m || '');
-const kindOf = (h) => h.vault ? ['Locked', 'Time vault'] : h.nutzap ? [KIND[h.kind][0], 'Nutzap'] : (h.gift || (h.kind === 'ecash-in' && isGiftMemo(h.memo)) ? [KIND[h.kind][0], 'Gift card'] : KIND[h.kind]);
+const kindOf = (h) => { const k = KIND[h.kind] || ['Payment', '']; return h.vault ? ['Locked', 'Time vault'] : h.nutzap ? [k[0], 'Nutzap'] : (h.gift || (h.kind === 'ecash-in' && isGiftMemo(h.memo)) ? [k[0], 'Gift card'] : k); };
 const STATUS = { pending: 'Pending', done: '', claimed: '', reclaimed: 'Reclaimed', returned: 'Came back', expired: 'Expired', failed: 'Failed' };
 let logFilter = 'all', logLimit = 100;
 function stamp(ts) {
@@ -786,9 +786,11 @@ function pickFromUri(info) {
 // LNURL-withdraw (LUD-03): a voucher, faucet or ATM pays sats into the active mint
 async function withdrawSheet(meta) {
   if (needMint()) return;
-  const min = Math.ceil(meta.minWithdrawable / 1000), max = Math.floor(meta.maxWithdrawable / 1000);
+  const minW = Number(meta.minWithdrawable), maxW = Number(meta.maxWithdrawable);
+  if (!Number.isFinite(minW) || !Number.isFinite(maxW) || maxW < 0) return toast('Invalid withdrawal limits.', 'err');
+  const min = Math.max(1, Math.ceil(minW / 1000)), max = Math.floor(maxW / 1000);
   const canSat = (mintOf(S.active)?.units || ['sat']).includes('sat');
-  const from = new URL(meta.callback).host;
+  let from; try { from = new URL(meta.callback).host; } catch { return toast('Invalid LNURL address.', 'err'); }
   sheet('Withdraw', `<p class="dim">${esc(from)} will pay into ${esc(mintLabel(mintOf(S.active)))}.</p>
     ${meta.defaultDescription ? `<p dir="auto" data-notr>${esc(meta.defaultDescription)}</p>` : ''}
     ${max < 1 ? '<p class="warn">Nothing left to withdraw here.</p>' : amountField('wamt', min === max ? `${min.toLocaleString()} sat` : `${min.toLocaleString()}–${max.toLocaleString()} sat`, 'sat')}
@@ -975,9 +977,11 @@ function sendSheet(tab = 'ecash', prefill = '') {
         }
         if (meta.tag === 'withdrawRequest') return withdrawSheet(meta);
         if (meta.tag !== 'payRequest') throw new Error('This LNURL isn’t for paying or withdrawing.');
+        const minS = Number(meta.minSendable), maxS = Number(meta.maxSendable);
+        if (!Number.isFinite(minS) || !Number.isFinite(maxS) || maxS <= 0) throw new Error('invalid payment limits');
         let desc = ''; try { desc = (JSON.parse(meta.metadata).find((e) => e[0] === 'text/plain') || [])[1] || ''; } catch {}
         const maxCmt = Math.max(0, Math.floor(Number(meta.commentAllowed) || 0));
-        x.innerHTML = `${desc ? `<p class="dim" data-notr>${esc(desc)}</p>` : ''}${amountField('lamt', `${Math.ceil(meta.minSendable / 1000).toLocaleString()}–${Math.floor(meta.maxSendable / 1000).toLocaleString()} sat · have ${esc(fmt(bal(S.active)))}`, 'sat')}
+        x.innerHTML = `${desc ? `<p class="dim" data-notr>${esc(desc)}</p>` : ''}${amountField('lamt', `${Math.ceil(minS / 1000).toLocaleString()}–${Math.floor(maxS / 1000).toLocaleString()} sat · have ${esc(fmt(bal(S.active)))}`, 'sat')}
           ${maxCmt ? `<input id="cmt" class="field" placeholder="Comment (optional)" maxlength="${maxCmt}">` : ''}`;
         bindKeypads(x);
         stage = 'lnamt'; setPay('Get quote'); return;
@@ -989,7 +993,10 @@ function sendSheet(tab = 'ecash', prefill = '') {
         invoice = inv; method = 'bolt11'; quote = q; return showQuote();
       }
       if (stage === 'pay') {
-        const qa = Number(quote?.amount?.toNumber?.() ?? quote?.amount ?? 0) + Number(quote?.fee_reserve?.toNumber?.() ?? quote?.fee_reserve ?? 0);
+        const feeRes = method === 'onchain'
+          ? Number(((quote?.fee_options || []).find((f) => f.fee_index === feeIndex) || quote?.fee_options?.[0])?.fee_reserve?.toNumber?.() ?? 0)
+          : Number(quote?.fee_reserve?.toNumber?.() ?? quote?.fee_reserve ?? 0);
+        const qa = Number(quote?.amount?.toNumber?.() ?? quote?.amount ?? 0) + feeRes;
         if (!(await bigOk(qa)) || my !== gen) return;
         const h = await C.payInvoice(quote, label || undefined, S.active, S.unit, method, feeIndex);
         const target = bipName || reusableTarget(v); // what was paid, not whatever the field holds now
@@ -1238,7 +1245,7 @@ function splitShare(sp, i) {
   sheet(x.name, `<p class="big">${bigAmt(x.amount, 'sat')}</p><p class="dim center" dir="auto">${esc(sp.title || I18N.t('Bill'))}</p>
     <div class="qr" id="sq"></div>
     <div class="btnrow"><button class="btn primary" id="ssh">Share</button><button class="btn" id="scp">Copy</button></div>`, (b) => {
-    let dead = false;
+    let dead = false, timer = 0;
     qrSvg('lightning:' + x.h.request).then((svg) => { const sq = $('#sq', b); if (!dead && sq) sq.innerHTML = svg; });
     const text = `${sp.title || I18N.t('Bill')} · ${x.name}: ${fmt(x.amount, 'sat')}\nlightning:${x.h.request}`;
     $('#scp', b).onclick = () => copy(x.h.request, 'Invoice copied');
@@ -1250,9 +1257,9 @@ function splitShare(sp, i) {
         if (dead) return;
         if (res === 'done') { render(); FX.play('received'); toast(`${x.name} paid`); return splitView(sp.id); }
       } catch {}
-      if (!dead) setTimeout(watch, 2500);
+      if (!dead) timer = setTimeout(watch, 2500);
     };
-    setTimeout(watch, 1500); onClose = () => { dead = true; };
+    timer = setTimeout(watch, 1500); onClose = () => { dead = true; clearTimeout(timer); };
   }, { back: () => splitView(sp.id) });
 }
 /* ================= time vault ================= */
@@ -1608,7 +1615,7 @@ function summarySheet(k) {
     const csv = $('#smCsv', b);
     csv.onclick = withBusy(csv, async () => {
       if (st.fiat) await fillFx(S.history.filter((h) => h.amount || h.received));
-      const q = (v) => { let x = String(v ?? ''); if (/^[=+\-@\t\r]/.test(x) && !/^-?\d+(\.\d+)?$/.test(x)) x = "'" + x; return /[",\r\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
+      const q = (v) => { let x = String(v ?? ''); if (/^[\t\r\n]|^\s*[=+\-@]/.test(x) && !/^-?\d+(\.\d+)?$/.test(x)) x = "'" + x; return /[",\r\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
       const rows = [['date', 'type', 'via', 'status', 'amount', 'unit', 'fee', 'value_then', 'currency', 'estimated', 'mint', 'memo', 'note']];
       for (const h of [...S.history].reverse()) {
         const [verb, via] = kindOf(h), then = valueThen(h);
@@ -1763,9 +1770,9 @@ function mintDetails(url, back) {
         + `<p class="dim small">The auditor holds ${esc(fmt(a.balance || 0, 'sat'))} at this mint for testing.</p><button class="btn wide" id="don">Support the auditor</button>`;
       const don = $('#don', b);
       if (don) don.onclick = withBusy(don, async () => {
-        const r = await (await fetch(`${st.auditorApi.replace(/\/+$/, '')}/pr?url=${encodeURIComponent(url)}`)).json();
-        const pr = String(r.pr || '').replace(/"/g, '');
-        if (!pr) throw new Error('The auditor has no payment request right now.');
+        const r = await (await fetch(`${C.safeAuditorApi()}/pr?url=${encodeURIComponent(url)}`)).json();
+        const pr = String(r?.pr || '').replace(/"/g, '').trim();
+        if (!pr || (!N.isRequest(pr) && !C.isInvoice(pr))) throw new Error('The auditor has no payment request right now.');
         C.selectMint(url); render(); sendSheet('ln', pr);
       });
     }).catch((e) => { const el = $('#aud', b); if (el) el.textContent = 'Auditor unavailable: ' + niceErr(e); });
@@ -1781,10 +1788,11 @@ function removeMint(url, back) {
       S.mints = S.mints.filter((x) => x.url !== url);
       for (const k of Object.keys(S.proofs)) if (k.startsWith(url + '|')) delete S.proofs[k];
       C.dropNotes(url); // pending recovery notes would otherwise re-add this mint's ecash
+      C.forgetMint(url);
       if (S.mintCache) delete S.mintCache[url];
       if (S.mintAuth) delete S.mintAuth[url];
       if (S.active === url) { S.active = S.mints[0]?.url || null; if (S.active) C.selectMint(S.active); }
-      save(); render(); N.backupMints().catch(() => {}); mintsSheet();
+      save(); render(); N.backupMints().catch(() => {}); if (N.nutzapsOn()) N.startNutzaps(); mintsSheet();
     };
   }, { back: () => mintDetails(url, back) });
 }
@@ -2064,8 +2072,18 @@ const SECTIONS = {
       <label class="lbl" for="au">Auditor URL</label><input id="au" class="field" value="${esc(st.auditorUrl)}">
       <label class="lbl" for="aa">Auditor API URL</label><input id="aa" class="field" value="${esc(st.auditorApi)}">`, (b) => {
       bindToggles(b, ['receiveSwaps', 'autoPaste', 'multinut', 'auditor']);
-      $('#au', b).onchange = (e) => { st.auditorUrl = e.target.value.trim() || DEFAULT_SETTINGS.auditorUrl; save(); };
-      $('#aa', b).onchange = (e) => { st.auditorApi = e.target.value.trim() || DEFAULT_SETTINGS.auditorApi; save(); };
+      $('#au', b).onchange = (e) => {
+        const v = e.target.value.trim();
+        if (!v) { st.auditorUrl = DEFAULT_SETTINGS.auditorUrl; save(); return; }
+        try { const u = new URL(v); if (u.protocol !== 'https:' && !(u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1'))) throw 0; st.auditorUrl = (u.origin + u.pathname).replace(/\/+$/, ''); save(); }
+        catch { toast('Auditor URL must use HTTPS', 'err'); e.target.value = st.auditorUrl; }
+      };
+      $('#aa', b).onchange = (e) => {
+        const v = e.target.value.trim();
+        if (!v) { st.auditorApi = DEFAULT_SETTINGS.auditorApi; save(); return; }
+        try { const u = new URL(v); if (u.protocol !== 'https:' && !(u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1'))) throw 0; st.auditorApi = (u.origin + u.pathname).replace(/\/+$/, ''); save(); }
+        catch { toast('Auditor API URL must use HTTPS', 'err'); e.target.value = st.auditorApi; }
+      };
     }, { back });
   },
   advanced() {
@@ -2104,11 +2122,12 @@ const SECTIONS = {
       tdy();
       $$('.kc', b).forEach((x) => (x.onclick = () => { S.counters[x.dataset.id] = (S.counters[x.dataset.id] || 0) + 10; save(); SECTIONS.advanced(); }));
       const rel = $('#rel', b); rel.onclick = withBusy(rel, async () => { const n = await C.releasePending(); render(); toast(n ? `Pending payments released: ${n}` : 'Nothing to release. Payments still in flight are left to settle.'); });
-      $('#ns', b).onclick = newSeedSheet;
+      $('#ns', b).onclick = async () => { if (await L.authorize('Generate a new seed phrase')) newSeedSheet(); };
       $('#ob', b).onclick = () => welcome(0, true);
       $('#dbg', b).onclick = () => {
         const el = document.querySelector('#eruda');
         if (el) { try { window.eruda?.destroy(); } catch {} el.remove(); return; }
+        if (window.eruda) { try { window.eruda.init(); } catch {} return; }
         const sc = document.createElement('script'); sc.src = 'vendor/eruda.js';
         sc.onload = () => { try { window.eruda.init(); } catch {} };
         sc.onerror = () => toast('Could not load the debug console.', 'err');
@@ -2154,8 +2173,8 @@ const SECTIONS = {
         ${S.npc?.address === TIP_ADDR ? '' : '<button class="btn primary wide" id="tip">Send a tip</button>'}</div>
       <a class="btn wide" href="https://shop.bitbox.swiss/?ref=bnlrxbhz" target="_blank" rel="noopener noreferrer">BitBox02 hardware wallet (referral)</a>
       <h3>Links</h3>
-      <a class="btn wide" href="https://cashu.space" target="_blank" rel="noopener">cashu.space</a>
-      <a class="btn wide" href="https://github.com/Random21m/blindsig" target="_blank" rel="noopener">Source code</a>`, (b) => {
+      <a class="btn wide" href="https://cashu.space" target="_blank" rel="noopener noreferrer">cashu.space</a>
+      <a class="btn wide" href="https://github.com/Random21m/blindsig" target="_blank" rel="noopener noreferrer">Source code</a>`, (b) => {
       $('#tcp', b).onclick = () => copy(TIP_ADDR, 'Address copied');
       $('#tqr', b).onclick = () => { const q = $('#tq', b); if (q.innerHTML) { q.innerHTML = ''; return; } qrSvg('lightning:' + TIP_ADDR).then((s) => { q.innerHTML = `<div class="qr">${s}</div>`; }); };
       const tip = $('#tip', b); if (tip) tip.onclick = () => sendSheet('ln', TIP_ADDR);
@@ -2231,7 +2250,7 @@ function decoyPinThen(title, fn) {
   const info = pinInfo();
   sheet(title, '<div id="pcBox"></div>', (b) => L.pinPad($('#pcBox', b), {
     len: info.len, title: 'Enter your decoy PIN',
-    onPin: async (p) => { const ok = await editDecoy(p, () => {}); if (!ok) return 'That isn’t your decoy PIN.'; later(() => fn(p)); return true; },
+    onPin: async (p) => { const ok = await isDecoyPin(p); if (!ok) return 'That isn’t your decoy PIN.'; later(() => fn(p)); return true; },
   }), { back: decoySheet });
 }
 function chooseDecoy() {
@@ -2259,7 +2278,7 @@ function decoyFund(pin) {
       const v = +($('input[name=dam]:checked', b)?.value || 0);
       const st = freshState();
       st.mnemonic = generateMnemonic(wordlist, 128); st.onboarded = true;
-      st.mints = S.mints.map((m) => ({ ...m })); st.active = S.active; st.unit = 'sat'; st.price = { ...S.price };
+      st.mints = S.mints.map(({ riskAck, ...m }) => ({ ...m })); st.active = S.active; st.unit = 'sat'; st.price = { ...S.price };
       for (const k of ['theme', 'lang', 'fiat', 'fiatCur', 'sounds', 'haptics', 'soundsOnSilent', 'motion', 'keypad', 'btcSymbol', 'confirmOver']) if (k in S.settings) st.settings[k] = S.settings[k];
       st.settings.backupNagged = Date.now();
       const e = await fundDecoy(v); if (e) st.history.unshift(e);
@@ -2377,7 +2396,7 @@ function contactEdit(c, after) {
       to = reusableTarget(to);
       if (S.contacts.some((y) => y.id !== c.id && y.to.toLowerCase() === to.toLowerCase())) return nope('You already have a contact with that address.');
       if (isNew) S.contacts.push({ id: Math.random().toString(36).slice(2, 10), name, to, last: Date.now() });
-      else Object.assign(S.contacts.find((y) => y.id === c.id), { name, to });
+      else { const ex = S.contacts.find((y) => y.id === c.id); if (ex) Object.assign(ex, { name, to }); }
       save(); toast(isNew ? 'Contact saved' : 'Contact updated'); after();
     };
     const cp = $('#cpay', b); if (cp) cp.onclick = () => sendSheet('ln', c.to);
@@ -2714,12 +2733,12 @@ window.addEventListener('online', relisten);
 document.addEventListener('visibilitychange', () => { if (!blocked && !document.hidden && S.mints.length) { if (st.checkStartup) C.settleAll({ invoices: true, sent: st.checkSent }).then(render); C.returnDue(cameBack); } });
 
 const incoming = (location.hash.match(/token=([^&]+)/) || [])[1] || new URLSearchParams(location.search).get('token');
-if (incoming && S.mnemonic) { history.replaceState(null, '', location.pathname); setTimeout(() => route(safeDecode(incoming)), 500); }
+if (incoming && S.mnemonic) { history.replaceState(null, '', location.pathname); setTimeout(() => { if (!blocked) route(safeDecode(incoming)); }, 500); }
 else if (incoming) { history.replaceState(null, '', location.pathname); pendingToken = safeDecode(incoming); }
 // a token link opened while the app is already open (same page, only the #token part changes)
 addEventListener('hashchange', () => {
   const t = (location.hash.match(/token=([^&]+)/) || [])[1];
-  if (!t || !S.mnemonic) return;
+  if (!t || !S.mnemonic || blocked) return;
   history.replaceState(null, '', location.pathname); route(safeDecode(t));
 });
 // shared to blindsig from another app (Android share sheet): pick out the ecash, invoice or
@@ -2737,7 +2756,7 @@ function fromShared(txt) {
   if (shared) {
     history.replaceState(null, '', location.pathname);
     const v = fromShared(shared);
-    if (S.mnemonic) setTimeout(() => { if (!needMint()) route(v); }, 500);
+    if (S.mnemonic) setTimeout(() => { if (!blocked && !needMint()) route(v); }, 500);
     else if (/^cashu[AB]/.test(v)) pendingToken = v;
   }
 }
@@ -2745,6 +2764,6 @@ function fromShared(txt) {
 const action = new URLSearchParams(location.search).get('action');
 if (action && S.mnemonic) {
   history.replaceState(null, '', location.pathname);
-  setTimeout(() => { if (needMint()) return; if (action === 'receive') receiveSheet(); else if (action === 'send') sendSheet(); else if (action === 'scan') startScan(route); }, 500);
+  setTimeout(() => { if (blocked || needMint()) return; if (action === 'receive') receiveSheet(); else if (action === 'send') sendSheet(); else if (action === 'scan') startScan(route); }, 500);
 }
 

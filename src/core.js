@@ -177,19 +177,22 @@ export async function recoverOutputs(getWallet = walletFor, ensureMint = listMin
         // the mint must be listed in the wallet first (a swap-in interrupted before it was added, or
         // a mint removed since): ecash under an unlisted mint is neither shown nor spendable
         if (unspent.length) await ensureMint(e.mint, e.unit);
-        if (!there() || seedTag() !== tag) continue;
-        const held = new Set(getProofs(e.mint, e.unit).map((p) => p.secret));
-        for (const s of secretsInFlight(w, e.mint)) held.add(s); // ecash already inside a pending token or melt is not ours to re-add
-        const fresh = unspent.filter((p) => !held.has(p.secret));
-        addProofs(e.mint, fresh, e.unit); drop();
-        got += sum(fresh);
-        if (!fresh.length) continue;
-        // what that request spent is still listed in the wallet: take it out, or the balance counts both
+        if (!there() || seedTag() !== tag || noteScopes.get(scopeKey(e.mint, e.unit)) > 0) continue;
         await withProofLock(e.mint, e.unit, async () => {
+          if (!there() || seedTag() !== tag || noteScopes.get(scopeKey(e.mint, e.unit)) > 0) return;
+          const held = new Set(getProofs(e.mint, e.unit).map((p) => p.secret));
+          for (const s of secretsInFlight(w, e.mint)) held.add(s); // ecash already inside a pending token or melt is not ours to re-add
+          const fresh = unspent.filter((p) => !held.has(p.secret));
+          addProofs(e.mint, fresh, e.unit); drop();
+          got += sum(fresh);
+          if (!fresh.length) return;
+          // what that request spent is still listed in the wallet: take it out, or the balance counts both
           const all = getProofs(e.mint, e.unit); if (!all.length) return;
-          const g = await w.groupProofsByState(all);
-          if (g.spent.length) replaceProofs(e.mint, e.unit, g.spent, []);
-        }).catch(() => {});
+          try {
+            const g = await w.groupProofsByState(all);
+            if (g.spent.length) replaceProofs(e.mint, e.unit, g.spent, []);
+          } catch {}
+        });
       } catch (err) { console.warn('recover outputs', err); }
     }
   } finally { recovering = false; }
@@ -243,6 +246,7 @@ function rememberKeys(url, w) {
 }
 export const dropWallets = () => wallets.clear();
 const dropWalletsFor = (url) => { for (const k of [...wallets.keys()]) if (k.startsWith(url + '|')) wallets.delete(k); };
+export function forgetMint(url) { dropWalletsFor(url); authMgrs.delete(url); }
 
 /* ---------------- mint login (NUT-21 clear auth, NUT-22 blind auth) ---------------- */
 // Some mints only serve people who log in with an account (OpenID Connect). The login gives a
@@ -473,7 +477,14 @@ export function parseToken(str) {
   if (hasEmojiToken(str)) { const d = decodeEmoji(str); if (/^cashu/i.test(d)) str = d; }
   str = str.trim().replace(/^web\+cashu:(\/\/)?/i, '').replace(/^cashu:\/\//i, '').replace(/^cashu:/i, '');
   const meta = getTokenMetadata(str);
-  return { str, mint: normUrl(meta.mint), unit: meta.unit || 'sat', amount: meta.amount.toNumber(), memo: meta.memo };
+  const mint = normUrl(meta.mint);
+  let u; try { u = new URL(mint); } catch { throw new Error('invalid token mint'); }
+  if ((u.protocol !== 'https:' && u.protocol !== 'http:') || !u.hostname) throw new Error('invalid token mint');
+  const unit = meta.unit || 'sat';
+  if (!okUnit(unit)) throw new Error('invalid token unit');
+  const amount = meta.amount.toNumber();
+  if (!okAmount(amount)) throw new Error('invalid token amount');
+  return { str, mint, unit, amount, memo: meta.memo };
 }
 // inspect P2PK locks after loading the token's mint
 export async function tokenLockInfo(t) {
@@ -686,6 +697,7 @@ export async function recoverSwaps(getWallet = walletFor) {
             res = back;
           }
           const keep = Array.isArray(res?.keep) ? res.keep : [], out = Array.isArray(res?.send) ? res.send : [];
+          if (!out.length || sum(out) < e.amount) return;
           replaceProofs(e.mint, e.unit, inputs, keep);
           S.swaps = S.swaps.filter((x) => x.id !== e.id);
           const token = getEncodedToken({ mint: e.mint, proofs: out, unit: e.unit, ...(e.meta?.memo ? { memo: e.meta.memo } : {}) }, { removeDleq: !S.settings.dleq });
@@ -765,12 +777,13 @@ export async function sweepState(st) {
       } catch (e2) { console.error('sweep', e2); left++; }
     }
   }
+  const decoyPks = (st.p2pk || []).map((k) => k.priv).filter(Boolean);
   for (const h of st.history || []) {
     if (h.kind !== 'ecash-in' || h.status !== 'pending' || !h.token) continue;
     try {
       const t = parseToken(h.token); if (!mintOf(t.mint)) await addMint(t.mint);
       const w = await walletFor(t.mint, t.unit), note = outputNote(t.mint, t.unit);
-      const p = await note.run((cb) => w.receive(t.str, { onCountersReserved: cb }));
+      const p = await note.run((cb) => w.receive(t.str, { ...(decoyPks.length ? { privkey: decoyPks } : {}), onCountersReserved: cb }));
       note.done(); addProofs(t.mint, p, t.unit); if (t.unit === 'sat') got += sum(p); h.status = 'done';
     }
     // already spent: the decoy claimed it (its proofs are swept above) or we took it back ourselves
@@ -815,21 +828,25 @@ export function watchSent(onChange) {
 }
 export function unwatchAll() { for (const ac of watching.values()) ac.abort(); watching.clear(); }
 export async function reclaim(h) {
-  const w = await walletFor(h.mint, h.unit);
-  const pks = privkeys();
-  let src = h.token;
-  // our own code lock: we know the code, so we can take it back before the deadline too
-  if (h.htlc?.preimage && !(h.refundAt && h.refundAt <= Date.now())) { const tp = w.decodeToken(h.token); src = getEncodedToken({ ...tp, proofs: withPreimage(tp.proofs, h.htlc.preimage) }); }
-  // a receiver can claim part of a token: one spent note would fail the whole lot, so take back
-  // only what's still there
+  if (h.status !== 'pending' || busy.has(h.id)) return;
+  busy.add(h.id);
   try {
-    const tp = w.decodeToken(src), g = await w.groupProofsByState(tp.proofs);
-    if (g.unspent.length && g.unspent.length < tp.proofs.length) src = g.unspent;
-  } catch {}
-  const note = outputNote(h.mint, h.unit);
-  const proofs = await note.run((cb) => w.receive(src, { ...(pks.length ? { privkey: pks } : {}), onCountersReserved: cb }));
-  note.done(); addProofs(h.mint, proofs, h.unit);
-  h.status = 'reclaimed'; save();
+    const w = await walletFor(h.mint, h.unit);
+    const pks = privkeys();
+    let src = h.token;
+    // our own code lock: we know the code, so we can take it back before the deadline too
+    if (h.htlc?.preimage && !(h.refundAt && h.refundAt <= Date.now())) { const tp = w.decodeToken(h.token); src = getEncodedToken({ ...tp, proofs: withPreimage(tp.proofs, h.htlc.preimage) }); }
+    // a receiver can claim part of a token: one spent note would fail the whole lot, so take back
+    // only what's still there
+    try {
+      const tp = w.decodeToken(src), g = await w.groupProofsByState(tp.proofs);
+      if (g.unspent.length && g.unspent.length < tp.proofs.length) src = g.unspent;
+    } catch {}
+    const note = outputNote(h.mint, h.unit);
+    const proofs = await note.run((cb) => w.receive(src, { ...(pks.length ? { privkey: pks } : {}), onCountersReserved: cb }));
+    note.done(); addProofs(h.mint, proofs, h.unit);
+    h.status = 'reclaimed'; save();
+  } finally { busy.delete(h.id); }
 }
 
 // Swap a token from another mint into the active mint over Lightning.
@@ -924,19 +941,20 @@ export async function swapIncoming(t, dst = S.active) {
 }
 
 /* ---------------- lightning out ---------------- */
-function safeLnurlUrl(raw) {
+export function safePublicUrl(raw, label = 'LNURL address') {
   let u;
-  try { u = new URL(raw); } catch { throw new Error('invalid LNURL address'); }
-  if (u.username || u.password) throw new Error('invalid LNURL address');
-  const onion = u.hostname.toLowerCase().endsWith('.onion');
-  if (u.protocol !== 'https:' && !(onion && u.protocol === 'http:')) throw new Error('LNURL endpoint must use HTTPS');
-  if (!u.hostname) throw new Error('invalid LNURL address');
-  // a service is a public name: never localhost, a LAN name or an address literal (those would turn a
-  // hostile link into requests to the user's own network)
+  try { u = new URL(raw); } catch { throw new Error('invalid ' + label); }
+  if (u.username || u.password) throw new Error('invalid ' + label);
   const hn = u.hostname.toLowerCase().replace(/\.+$/, ''); // 'localhost.' is still localhost
-  if (!onion && (hn === 'localhost' || hn.endsWith('.local') || hn.endsWith('.localhost') || hn.endsWith('.internal') || /^[\d.]+$/.test(hn) || hn.startsWith('['))) throw new Error('invalid LNURL address');
+  const onion = hn.endsWith('.onion') && hn.length > 6;
+  if (u.protocol !== 'https:' && !(onion && u.protocol === 'http:')) throw new Error(`${label === 'LNURL address' ? 'LNURL endpoint' : label} must use HTTPS`);
+  if (!hn) throw new Error('invalid ' + label);
+  // a service is a public name: never localhost, a LAN name, single-label intranet host or an address literal
+  // (those would turn a hostile link into requests to the user's own network)
+  if (!onion && (hn === 'localhost' || !hn.includes('.') || /\.(local|localhost|internal|lan|home\.arpa|localdomain|home|corp|intranet)$/.test(hn) || /^[\d.]+$/.test(hn) || hn.startsWith('['))) throw new Error('invalid ' + label);
   return u;
 }
+const safeLnurlUrl = (raw) => safePublicUrl(raw, 'LNURL address');
 export const isInvoice = (s) => /^ln(bc|tb|bcrt|tbs)[0-9]/i.test(s);
 export const isAddress = (s) => /^[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(s);
 // bech32 LNURLs, and the LUD-17 forms (lnurlw://, lnurlp://, keyauth://) that are plain URLs
@@ -956,9 +974,11 @@ export async function lnurlResolve(target) {
     return { tag: 'withdrawRequest', callback: cb, k1: q.get('k1'), minWithdrawable: +q.get('minWithdrawable') || 1000, maxWithdrawable: +q.get('maxWithdrawable') || 0, defaultDescription: q.get('defaultDescription') || '' };
   }
   let meta;
-  try { meta = await (await fetch(url, { redirect: 'error' })).json(); } catch { throw new Error('could not reach ' + host(url)); }
+  try { meta = await (await fetch(url, { redirect: 'error', referrerPolicy: 'no-referrer' })).json(); } catch { throw new Error('could not reach ' + host(url)); }
+  if (!meta || typeof meta !== 'object') throw new Error('invalid LNURL response');
   if (meta.status === 'ERROR') throw new Error(meta.reason || 'lnurl error');
   if (meta.callback) meta.callback = safeLnurlUrl(meta.callback).href;
+  else if (meta.tag === 'payRequest' || meta.tag === 'withdrawRequest') throw new Error('invalid LNURL address');
   return meta;
 }
 export async function lnurlMeta(target) {
@@ -979,7 +999,7 @@ export async function lnurlWithdraw(meta, sats, url = S.active) {
   cb.searchParams.set('k1', String(meta.k1 || ''));
   cb.searchParams.set('pr', h.request);
   let r, unreachable = false;
-  try { r = await (await fetch(cb, { redirect: 'error' })).json(); } catch { r = { status: 'ERROR', reason: 'could not reach ' + cb.host }; unreachable = true; }
+  try { r = await (await fetch(cb, { redirect: 'error', referrerPolicy: 'no-referrer' })).json(); } catch { r = { status: 'ERROR', reason: 'could not reach ' + cb.host }; unreachable = true; }
   // The service may have received the request and may still pay: if we only failed to hear back, the invoice
   // stays in the history (pending), where a payment would still be minted. Only an explicit refusal removes it.
   if (unreachable) throw new Error(`${r.reason}. If the service pays the invoice anyway, it will show up in your history.`);
@@ -1001,8 +1021,8 @@ export async function lnurlInvoice(meta, sats, comment) {
   const maxCmt = Math.max(0, Math.floor(Number(meta.commentAllowed) || 0));
   if (comment && maxCmt) cb.searchParams.set('comment', String(comment).slice(0, maxCmt));
   let r;
-  try { r = await (await fetch(cb, { redirect: 'error' })).json(); } catch { throw new Error('could not reach ' + cb.host); }
-  if (r.status === 'ERROR' || !r.pr) throw new Error(r.reason || 'no invoice returned');
+  try { r = await (await fetch(cb, { redirect: 'error', referrerPolicy: 'no-referrer' })).json(); } catch { throw new Error('could not reach ' + cb.host); }
+  if (!r || r.status === 'ERROR' || typeof r.pr !== 'string' || !r.pr) throw new Error(r?.reason || 'no invoice returned');
   // LUD-06: the invoice must be for exactly the amount asked for, so a service can't charge more
   let got = null;
   try { got = decodeBolt11(r.pr).sections.find((s) => s.name === 'amount')?.value ?? null; } catch {}
@@ -1054,7 +1074,14 @@ export async function quoteOnchain(address, amount, url = S.active, unit = S.uni
 }
 export async function payInvoice(q, memo, url = S.active, unit = S.unit, method = 'bolt11', feeIndex) {
   const amount = q.amount.toNumber();
-  const reserve = method === 'onchain' ? (q.fee_options.find((f) => f.fee_index === feeIndex) || q.fee_options[0]).fee_reserve.toNumber() : q.fee_reserve.toNumber();
+  let reserve;
+  if (method === 'onchain') {
+    const opt = (q.fee_options || []).find((f) => f.fee_index === feeIndex) || q.fee_options?.[0];
+    if (!opt) throw new Error('mint returned no on-chain fee options');
+    reserve = opt.fee_reserve.toNumber();
+  } else {
+    reserve = q.fee_reserve.toNumber();
+  }
   const { w, send, h, spentInputSum } = await withProofLock(url, unit, async () => {
     const w = await walletFor(url, unit);
     const inputProofs = getProofs(url, unit);
@@ -1232,12 +1259,19 @@ export function newP2pkKey(privHex) {
 export function importNsec(nsec) {
   const { prefix, words } = bech32.decode(nsec.trim().toLowerCase(), 200);
   if (prefix !== 'nsec') throw new Error('not an nsec');
-  return newP2pkKey(bytesToHex(bech32.fromWords(words)));
+  const bytes = bech32.fromWords(words);
+  if (bytes.length !== 32) throw new Error('not an nsec');
+  return newP2pkKey(bytesToHex(bytes));
 }
 // accepts hex pubkey (33-byte compressed or 32-byte x-only) or npub
 export function parsePubkey(s) {
   s = s.trim();
-  if (/^npub1/i.test(s)) { const { words } = bech32.decode(s.toLowerCase(), 200); return '02' + bytesToHex(bech32.fromWords(words)); }
+  if (/^npub1/i.test(s)) {
+    const { prefix, words } = bech32.decode(s.toLowerCase(), 200);
+    const bytes = bech32.fromWords(words);
+    if (prefix !== 'npub' || bytes.length !== 32) throw new Error('not a valid public key or npub');
+    return '02' + bytesToHex(bytes);
+  }
   if (/^(02|03)[0-9a-f]{64}$/i.test(s)) return s.toLowerCase();
   if (/^[0-9a-f]{64}$/i.test(s)) return '02' + s.toLowerCase();
   throw new Error('not a valid public key or npub');
@@ -1249,37 +1283,46 @@ export function refundKey() {
   return k;
 }
 // locked sends whose time is up and that nobody claimed: take them back
+let returningDue = false;
 export async function returnDue(onReturn) {
-  const due = S.history.filter((h) => h.kind === 'ecash-out' && h.status === 'pending' && h.refundAt && h.refundAt <= Date.now());
-  for (const h of due) {
-    try {
-      if ((await checkClaimed(h)) !== 'pending') continue;
-      await reclaim(h); h.status = 'returned'; save(); onReturn && onReturn(h);
-    } catch {}
-  }
+  if (returningDue) return;
+  returningDue = true;
+  try {
+    const due = S.history.filter((h) => h.kind === 'ecash-out' && h.status === 'pending' && h.refundAt && h.refundAt <= Date.now());
+    for (const h of due) {
+      try {
+        if ((await checkClaimed(h)) !== 'pending') continue;
+        await reclaim(h);
+        if (h.status === 'reclaimed') { h.status = 'returned'; save(); onReturn && onReturn(h); }
+      } catch {}
+    }
+  } finally { returningDue = false; }
 }
 export const currentP2pk = () => S.p2pk.find((k) => !k.used && !k.refund) || S.p2pk.find((k) => !k.refund) || null;
 
 /* ---------------- maintenance ---------------- */
 export async function sweepSpent(onlyActive = false) {
-  let removed = 0;
+  let removed = 0, firstErr = null;
   // first fetch what an interrupted swap left at the mint, so the balance isn't just cut
   await recoverSwaps().catch(() => {});
   await recoverOutputs().catch(() => {});
   for (const m of S.mints) {
     if (onlyActive && m.url !== S.active) continue;
     for (const unit of m.units || ['sat']) {
-      await withProofLock(m.url, unit, async () => {
-        const p = getProofs(m.url, unit); if (!p.length) return;
-        const w = await walletFor(m.url, unit);
-        const g = await w.groupProofsByState(p);
-        if (g.spent.length) {
-          removed += sum(g.spent);
-          replaceProofs(m.url, unit, g.spent, []);
-        }
-      });
+      try {
+        await withProofLock(m.url, unit, async () => {
+          const p = getProofs(m.url, unit); if (!p.length) return;
+          const w = await walletFor(m.url, unit);
+          const g = await w.groupProofsByState(p);
+          if (g.spent.length) {
+            removed += sum(g.spent);
+            replaceProofs(m.url, unit, g.spent, []);
+          }
+        });
+      } catch (e) { firstErr = firstErr || e; }
     }
   }
+  if (firstErr && !removed) throw firstErr;
   return removed;
 }
 // tidying up: swap each mint's ecash for the fewest notes that make up the same amount. Fewer notes
@@ -1408,12 +1451,15 @@ export async function rekeyAll(log = () => {}) {
 export async function releasePending(getWallet = walletFor) {
   let n = 0;
   for (const h of S.history) if ((h.kind === 'ln-out' || h.kind === 'chain-out') && h.status === 'pending' && h.inflight && !busy.has(h.id)) {
-    const proofs = deserializeProofs(h.inflight);
-    let unspent = proofs;
-    try { unspent = (await (await getWallet(h.mint, h.unit)).groupProofsByState(proofs)).unspent; } catch { continue; } // can't reach the mint: don't guess
-    if (unspent.length < proofs.length) continue; // the mint is still paying (or paid): leave it to settle
-    if (h.status !== 'pending' || !h.inflight || busy.has(h.id)) continue; // settled, or started, while we asked
-    addProofs(h.mint, unspent, h.unit); delete h.inflight; delete h.changeOut; h.status = 'failed'; n++;
+    busy.add(h.id);
+    try {
+      const proofs = deserializeProofs(h.inflight);
+      let unspent = proofs;
+      try { unspent = (await (await getWallet(h.mint, h.unit)).groupProofsByState(proofs)).unspent; } catch { continue; } // can't reach the mint: don't guess
+      if (unspent.length < proofs.length) continue; // the mint is still paying (or paid): leave it to settle
+      if (h.status !== 'pending' || !h.inflight) continue; // settled while we asked
+      addProofs(h.mint, unspent, h.unit); delete h.inflight; delete h.changeOut; h.status = 'failed'; n++;
+    } finally { busy.delete(h.id); }
   }
   save();
   return n;
@@ -1442,7 +1488,7 @@ export async function loadPrice() {
   if (!S.settings.fiat) return false;
   const cur = S.settings.fiatCur;
   try {
-    const r = await (await fetch(`https://api.coinbase.com/v2/prices/BTC-${cur}/spot`)).json();
+    const r = await (await fetch(`https://api.coinbase.com/v2/prices/BTC-${encodeURIComponent(cur)}/spot`)).json();
     const p = parseFloat(r?.data?.amount);
     if (!(p > 0) || !Number.isFinite(p)) return false;
     priceAt = Date.now();
@@ -1450,15 +1496,23 @@ export async function loadPrice() {
   } catch {}
   return false;
 }
+export function safeAuditorApi() {
+  let u;
+  try { u = new URL(String(S.settings.auditorApi || '').trim()); } catch { throw new Error('invalid auditor API URL'); }
+  const local = u.hostname === 'localhost' || u.hostname === '127.0.0.1';
+  if (u.protocol !== 'https:' && !(local && u.protocol === 'http:')) throw new Error('auditor API must use HTTPS');
+  if (u.username || u.password) throw new Error('invalid auditor API URL');
+  return (u.origin + u.pathname).replace(/\/+$/, '');
+}
 export async function auditInfo(url) {
-  const api = S.settings.auditorApi.replace(/\/+$/, '');
+  const api = safeAuditorApi();
   const r = await fetch(`${api}/mints/url?url=${encodeURIComponent(url)}`);
   if (r.status === 404) return null;
   if (!r.ok) throw new Error('auditor error ' + r.status);
   const m = await r.json();
   if (!m) return null;
   let swaps = [];
-  try { swaps = await (await fetch(`${api}/swaps/mint/${m.id}?skip=0&limit=50`)).json(); } catch {}
+  if (m.id != null) { try { swaps = await (await fetch(`${api}/swaps/mint/${encodeURIComponent(String(m.id))}?skip=0&limit=50`)).json(); } catch {} }
   return { ...m, swaps: Array.isArray(swaps) ? swaps : [] };
 }
 export { getEncodedToken };

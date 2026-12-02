@@ -477,7 +477,22 @@ test('settleAll: payments in flight are always checked, even behind many other p
 });
 
 test('LNURL: local and LAN names are refused, even with a trailing dot', async () => {
-  for (const h of ['localhost', 'localhost.', 'printer.local.', 'app.localhost.', '10.0.0.1', 'x.internal.']) {
-    await assert.rejects(() => C.lnurlResolve(`lnurlp://${h}/pay`), /invalid LNURL address/, h);
+  for (const h of ['localhost', 'localhost.', 'printer.local.', 'app.localhost.', '10.0.0.1', 'x.internal.', 'router', 'nas.lan', 'box.home.arpa', '.onion']) {
+    await assert.rejects(() => C.lnurlResolve(`lnurlp://${h}/pay`), /invalid LNURL address|must use HTTPS/, h);
   }
+});
+
+test('parseToken rejects invalid unit and non-positive amount', () => {
+  const badUnit = getEncodedToken({ mint: MINT, unit: 'sat|evil', proofs: [proof('s1', 2)] });
+  assert.throws(() => C.parseToken(badUnit), /invalid token unit/);
+  const zeroAmt = getEncodedToken({ mint: MINT, unit: 'sat', proofs: [proof('s2', 0)] });
+  assert.throws(() => C.parseToken(zeroAmt), /invalid token amount/);
+});
+
+test('parsePubkey and importNsec reject wrong-length bech32 payloads', async () => {
+  const { bech32 } = await import('@scure/base');
+  const shortNpub = bech32.encode('npub', bech32.toWords(new Uint8Array(16)));
+  const shortNsec = bech32.encode('nsec', bech32.toWords(new Uint8Array(16)));
+  assert.throws(() => C.parsePubkey(shortNpub), /not a valid public key/);
+  assert.throws(() => C.importNsec(shortNsec), /not an nsec/);
 });

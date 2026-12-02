@@ -17,11 +17,16 @@ export const DEFAULT_RELAYS = ['wss://relay.damus.io', 'wss://nos.lol', 'wss://r
 const now = () => Math.floor(Date.now() / 1000);
 
 /* ---------------- state ---------------- */
-S.nostr = Object.assign({ relays: [...DEFAULT_RELAYS], signer: 'seed', nsec: '', bunker: null, lastDM: 0, seenDM: [], wot: null, backup: false, backupTs: 0 }, S.nostr || {});
+const NOSTR_DEF = () => ({ relays: [...DEFAULT_RELAYS], signer: 'seed', nsec: '', bunker: null, lastDM: 0, seenDM: [], wot: null, backup: false, backupTs: 0 });
+const liveSlice = (k, def) => {
+  const ensure = () => (S[k] && typeof S[k] === 'object' ? S[k] : (S[k] = def()));
+  S[k] = Object.assign(def(), S[k] && typeof S[k] === 'object' ? S[k] : {});
+  return new Proxy({}, { get: (_, p) => ensure()[p], set: (_, p, v) => { ensure()[p] = v; return true; }, deleteProperty: (_, p) => delete ensure()[p], has: (_, p) => p in ensure() });
+};
+const N = liveSlice('nostr', NOSTR_DEF);
 S.npc = Object.assign({ enabled: false, host: 'npub.cash', address: '', mint: '', auto: true, showOnReceive: true, lastCheck: 0 }, S.npc || {});
 S.pr = Object.assign({ enabled: false, auto: true, requests: [] }, S.pr || {});
 S.nwc = Object.assign({ enabled: false, conn: null, seen: [] }, S.nwc || {});
-const N = S.nostr;
 const events = new EventTarget();
 export const on = (name, f) => events.addEventListener(name, (e) => f(e.detail));
 const emit = (name, detail) => events.dispatchEvent(new CustomEvent(name, { detail }));
@@ -229,8 +234,9 @@ export function stopInbox() { try { inboxSub?.close(); } catch {} inboxSub = nul
 async function handleMessage(msg) {
   let payload = null;
   try { payload = PaymentRequest.decodePayload(msg); } catch {}
-  if (payload && payload.proofs) {
-    const token = getEncodedToken({ mint: payload.mint, proofs: normalizeProofAmounts(payload.proofs), unit: payload.unit || 'sat', ...(payload.memo ? { memo: payload.memo } : {}) });
+  if (payload && Array.isArray(payload.proofs) && payload.proofs.length <= 500) {
+    const memo = typeof payload.memo === 'string' ? payload.memo.slice(0, 280) : undefined;
+    const token = getEncodedToken({ mint: payload.mint, proofs: normalizeProofAmounts(payload.proofs), unit: payload.unit || 'sat', ...(memo ? { memo } : {}) });
     const ours = S.pr.requests.find((r) => r.id === payload.id);
     return incoming(token, ours, payload);
   }
@@ -265,14 +271,15 @@ async function fullySatisfies(req, t, token) {
 export const nutzapRefused = (e) => isMintOperationError(e) && !/already (been )?signed|rate|too many|try again|busy|unavailable/i.test(e?.message || '');
 const incomingBusy = new Set();
 async function incoming(token, req, payload) {
-  if (incomingBusy.has(token) || S.history.some((h) => h.token === token)) return;
+  if (!token || token.length > 200000 || incomingBusy.has(token) || S.history.some((h) => h.token === token)) return;
   incomingBusy.add(token);
   try {
     let t; try { t = C.parseToken(token); } catch { return; }
     const known = !!mintOf(t.mint);
     // Never auto-fetch mint metadata for unknown mints from unauthenticated incoming DMs (SSRF/IP-leak protection)
     const ok = known ? await fullySatisfies(req, t, token) : satisfies(req, t);
-    const h = C.H({ kind: 'ecash-in', amount: t.amount, unit: t.unit, mint: t.mint, status: 'pending', token, memo: payload?.memo || (req ? 'payment request' : 'nostr message'), prId: req?.id, ...(req && !ok ? { warn: 'short' } : {}) });
+    const memo = (typeof payload?.memo === 'string' && payload.memo ? payload.memo : (req ? 'payment request' : 'nostr message')).slice(0, 280);
+    const h = C.H({ kind: 'ecash-in', amount: t.amount, unit: t.unit, mint: t.mint, status: 'pending', token, memo, prId: req?.id, ...(req && !ok ? { warn: 'short' } : {}) });
     if (req) { req.payments = [...(req.payments || []), h.id]; save(); }
     if (S.pr.auto && known && ok) {
       try { await C.receiveEcash(t); emit('received', h); return; } catch (e) { console.warn(e); }
@@ -298,10 +305,15 @@ export function createRequest({ amount, unit = S.unit, memo, mint, lock } = {}) 
 export const isRequest = (s) => /^creq[ab]/i.test(s.trim());
 export function decodeRequest(s) {
   const pr = decodePaymentRequest(s.trim());
+  const unit = pr.unit || 'sat';
+  if (!C.okUnit(unit)) throw new Error('invalid payment request unit');
+  const amount = pr.amount ? pr.amount.toNumber() : 0;
+  if (!Number.isSafeInteger(amount) || amount < 0) throw new Error('invalid payment request amount');
+  const mints = (pr.mints || []).map(normUrl).filter((m) => { try { const u = new URL(m); return (u.protocol === 'https:' || u.protocol === 'http:') && !!u.hostname; } catch { return false; } });
   const tr = (pr.transport || []).find((t) => t.type === 'nostr' || t.type === 'post');
   return {
-    raw: s.trim(), pr, id: pr.id, amount: pr.amount ? pr.amount.toNumber() : 0, unit: pr.unit || 'sat',
-    mints: (pr.mints || []).map(normUrl), memo: pr.description || '', lock: pr.nut10 && pr.nut10.kind === 'P2PK' ? pr.nut10.data : '',
+    raw: s.trim(), pr, id: pr.id, amount, unit,
+    mints, memo: pr.description || '', lock: pr.nut10 && pr.nut10.kind === 'P2PK' ? pr.nut10.data : '',
     transport: tr || null, ours: S.pr.requests.some((r) => r.id === pr.id),
     // NUT-18: a list marked "preferred" (not strict) also accepts other mints, sometimes for a fee
     strict: pr.isMintListStrict !== false, methods: (pr.supportedMethods || []).map((m) => ({ method: m.method, fee: m.fee ? m.fee.toNumber() : 0 })),
@@ -330,12 +342,7 @@ export async function payRequest(r, amount, { deliver } = {}) {
   let postUrl = null, nostrPk = null, nostrRelays = [];
   if (r.transport) {
     if (r.transport.type === 'post') {
-      let u;
-      try { u = new URL(r.transport.target); } catch { throw new Error('invalid payment request endpoint'); }
-      const onion = u.hostname.toLowerCase().endsWith('.onion');
-      if (u.protocol !== 'https:' && !(onion && u.protocol === 'http:')) throw new Error('payment request endpoint must use HTTPS');
-      if (u.username || u.password) throw new Error('invalid payment request endpoint');
-      postUrl = u.href;
+      postUrl = C.safePublicUrl(r.transport.target, 'payment request endpoint').href;
     } else {
       let d;
       try { d = nip19.decode(r.transport.target); } catch { throw new Error('invalid Nostr recipient in payment request'); }
@@ -354,7 +361,7 @@ export async function payRequest(r, amount, { deliver } = {}) {
   try {
     if (!r.transport) { await deliver(h.token); h.memo = r.memo || 'shop terminal'; save(); return h; }
     if (r.transport.type === 'post') {
-      const res = await fetch(postUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+      const res = await fetch(postUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, redirect: 'error', referrerPolicy: 'no-referrer' });
       if (!res.ok) throw new Error('recipient returned ' + res.status);
     } else {
       const ev = nip17.wrapEvent(seedSk() || generateSecretKey(), { publicKey: nostrPk }, body);
@@ -368,7 +375,16 @@ export async function payRequest(r, amount, { deliver } = {}) {
 }
 
 /* ---------------- npub.cash Lightning address ---------------- */
-const npcUrl = (p) => `https://${S.npc.host}${p}`;
+export function validNpcHost(h) {
+  const s = String(h || '').trim();
+  if (!s || /[/\\@\s]/.test(s)) return false;
+  try {
+    const u = C.safePublicUrl('https://' + s, 'npub.cash host');
+    return u.protocol === 'https:' && u.pathname === '/' && !u.search && !u.hash;
+  } catch { return false; }
+}
+const npcHost = () => { if (!validNpcHost(S.npc.host)) throw new Error('invalid npub.cash server host'); return S.npc.host.trim(); };
+const npcUrl = (p) => `https://${npcHost()}${p}`;
 async function npcFetch(path, opts = {}, authPath) {
   const s = await signer();
   const url = npcUrl(path);
@@ -438,6 +454,7 @@ export async function npcSync() {
       for (const qt of page) {
         latest = Math.max(latest, qt.paidAt || qt.createdAt || 0);
         if (!qt.mintUrl || !/^https:\/\//i.test(String(qt.mintUrl).trim())) continue;
+        if (typeof qt.quoteId !== 'string' || !qt.quoteId || !Number.isSafeInteger(qt.amount) || qt.amount <= 0) continue;
         const mint = normUrl(qt.mintUrl);
         if (S.history.some((h) => h.quote === qt.quoteId && h.mint === mint)) continue;
         // Only auto-claim from mints already trusted by the user (or their configured npub.cash mint)
@@ -459,20 +476,23 @@ let npcWs = null, npcRetry = 0, npcRetryT = null, stopped = false, npcWsHost = '
 export function npcConnect() {
   if (npcWs && npcWsHost !== S.npc.host) npcDisconnect(); // server changed: drop the old socket
   if (!S.npc.enabled || npcWs || stopped || typeof WebSocket === 'undefined') return;
-  const wsUrl = `wss://${S.npc.host}/api/v2/ws/quote`;
+  if (!validNpcHost(S.npc.host)) return;
+  const hostNow = S.npc.host.trim();
+  const wsUrl = `wss://${hostNow}/api/v2/ws/quote`;
   let ws;
   try { ws = new WebSocket(wsUrl); } catch { return; }
-  npcWs = ws; npcWsHost = S.npc.host;
+  npcWs = ws; npcWsHost = hostNow;
   ws.onmessage = async (e) => {
     let m; try { m = JSON.parse(e.data); } catch { return; }
     try {
       if (m.type === 'challenge') {
         const p = m.payload, rich = p && typeof p === 'object';
-        const authUrl = rich ? p.url : wsUrl, method = rich ? p.method || 'GET' : 'GET';
+        const authUrl = rich ? p.url : wsUrl, method = rich ? String(p.method || 'GET').toUpperCase() : 'GET';
+        if (method !== 'GET') { ws.close(); return; }
         const u = new URL(authUrl), exp = new URL(wsUrl);
-        if (!['https:', 'wss:'].includes(u.protocol) || u.hostname !== exp.hostname || u.port !== exp.port || u.pathname !== exp.pathname) { ws.close(); return; }
+        if (!['https:', 'wss:'].includes(u.protocol) || u.hostname !== exp.hostname || u.port !== exp.port || u.pathname !== exp.pathname || u.search || u.hash) { ws.close(); return; }
         const sg = await signer();
-        const token = await nip98.getToken(authUrl, method, (t) => sg.sign(t), false);
+        const token = await nip98.getToken(authUrl, 'GET', (t) => sg.sign(t), false);
         if (ws.readyState === 1) ws.send(JSON.stringify(rich ? { type: 'challenge-response', payload: `Nostr ${token}` } : { type: 'auth', token: `Nostr ${token}` }));
       } else if (m.type === 'ok' || m.type === 'challenge-success') { npcRetry = 0; npcSync().catch(() => {}); }
       else if (m.type === 'update') npcSync().catch(() => {});
@@ -496,7 +516,7 @@ async function npcUsernameCall(name, token) {
   const j = await r.json().catch(() => ({}));
   if (r.status === 402 && !token) { const creq = r.headers.get('X-Cashu'); if (!creq) throw new Error('npub.cash did not return a payment request'); return { creq }; }
   if (!r.ok || j.error) throw new Error(j.message || `npub.cash error ${r.status}`);
-  S.npc.address = `${j.data.user.name}@${S.npc.host}`; save();
+  S.npc.address = `${j?.data?.user?.name || name}@${npcHost()}`; save();
   return { done: true };
 }
 export const npcUsernameQuote = (name) => npcUsernameCall(name);
@@ -572,7 +592,7 @@ export async function startNwc() {
   // run every payment twice (and keep paying after stopAll), so only the latest start subscribes
   if (gen !== nwcGen || stopped || !S.nwc.enabled || S.nwc.conn !== c) return;
   // Normalize seen entries as { id, t } and prune by clock window rather than a fixed count
-  const seenList = (S.nwc.seen || []).map((x) => (typeof x === 'string' ? { id: x, t: now() } : x)).filter((x) => x && x.id && x.t > now() - NWC_WINDOW * 2);
+  let seenList = (S.nwc.seen || []).map((x) => (typeof x === 'string' ? { id: x, t: now() } : x)).filter((x) => x && x.id && x.t > now() - NWC_WINDOW * 2);
   const seen = new Set(seenList.map((x) => x.id));
   const createdSec = Math.floor((c.created || 0) / 1000);
   nwcSub = pool.subscribeMany(relays(), { kinds: [23194], authors: [c.clientPk], '#p': [c.walletPk], since: Math.max(createdSec, now() - NWC_WINDOW) }, {
@@ -586,6 +606,11 @@ export async function startNwc() {
       seen.add(ev.id);
       seenList.push({ id: ev.id, t: ev.created_at });
       const cutoff = curNow - NWC_WINDOW * 2;
+      if (seenList.length > 64) {
+        const drop = seenList.filter((x) => x.t <= cutoff);
+        for (const d of drop) seen.delete(d.id);
+        seenList = seenList.filter((x) => x.t > cutoff);
+      }
       S.nwc.seen = seenList.filter((x) => x.t > cutoff);
       save();
       const enc = (ev.tags.find((t) => t[0] === 'encryption') || [])[1] === 'nip44_v2' ? 'nip44' : 'nip04';
@@ -626,14 +651,21 @@ async function nwcHandle(cmd, conn) {
   if (m === 'pay_invoice') {
     const mint = S.active;
     if (!mint) return err('INTERNAL', 'no active mint');
-    if (typeof p.invoice !== 'string' || !p.invoice.trim()) return err('OTHER', 'invoice required');
-    const q = await C.quoteInvoice(p.invoice.trim().toLowerCase(), mint, 'sat');
+    const inv = typeof p.invoice === 'string' ? p.invoice.trim().toLowerCase() : '';
+    if (!inv || !C.isInvoice(inv)) return err('OTHER', 'valid BOLT11 invoice required');
+    const q = await C.quoteInvoice(inv, mint, 'sat');
     // Re-check connection & active mint after awaiting quote (prevents revoked connection or mint-switch race)
     if (!S.nwc.enabled || S.nwc.conn !== c || S.active !== mint) return err('UNAUTHORIZED', 'connection or active mint changed');
+    const qAmt = q.amount.toNumber(), qRes = q.fee_reserve.toNumber();
+    if (!(qAmt > 0)) return err('OTHER', 'invoice must have a positive amount');
     const w = await C.walletFor(mint, 'sat');
     let estInFee = 0;
-    try { estInFee = w.getFeesForProofs(getProofs(mint, 'sat').slice(0, 8)).toNumber(); } catch {}
-    const need = q.amount.toNumber() + q.fee_reserve.toNumber() + estInFee;
+    try {
+      const held = getProofs(mint, 'sat');
+      const sel = typeof w.selectProofsToSend === 'function' ? w.selectProofsToSend(held, qAmt + qRes, true) : null;
+      estInFee = w.getFeesForProofs(sel?.send?.length ? sel.send : held).toNumber();
+    } catch {}
+    const need = qAmt + qRes + estInFee;
     if (need > c.allowanceLeft) return err('QUOTA_EXCEEDED', `allowance left: ${c.allowanceLeft} sat`);
     if (need > bal(mint, 'sat')) return err('INSUFFICIENT_BALANCE', 'not enough balance at the active mint');
     // take it off the allowance before paying, so requests that arrive together can't each spend it
@@ -662,7 +694,7 @@ async function nwcHandle(cmd, conn) {
     const off = Math.max(0, Math.floor(Number(p.offset) || 0));
     const list = S.history.filter((h) => h.kind.startsWith('ln') && h.unit === 'sat')
       .filter((h) => { const t = h.ts / 1000; return t >= from && t <= until; })
-      .filter((h) => !p.type || (p.type === 'incoming') === (h.kind === 'ln-in'))
+      .filter((h) => (p.type !== 'incoming' && p.type !== 'outgoing') || (p.type === 'incoming') === (h.kind === 'ln-in'))
       .filter((h) => p.unpaid || h.status === 'done')
       .slice(off, off + lim).map(nwcTx);
     return { result_type: m, result: { transactions: list } };
@@ -753,7 +785,15 @@ export async function publishReview(url, rating, text) {
 export async function buildWot(rootNpubOrHex, onProgress = () => {}) {
   let root = rootNpubOrHex?.trim();
   if (!root) root = (await signer()).pubkey;
-  else if (root.startsWith('npub')) root = nip19.decode(root).data;
+  else if (/^npub1/i.test(root)) {
+    const d = nip19.decode(root);
+    if (d.type !== 'npub') throw new Error('Enter a valid npub or 64-character hex public key');
+    root = d.data;
+  } else if (/^[0-9a-f]{64}$/i.test(root)) {
+    root = root.toLowerCase();
+  } else {
+    throw new Error('Enter a valid npub or 64-character hex public key');
+  }
   const contacts = async (authors) => {
     const evs = await pool.querySync(relays(), { kinds: [3], authors }, { maxWait: 6000 });
     const latest = new Map();
@@ -800,8 +840,7 @@ export async function findBackedUpMints(mnemonic = S.mnemonic) {
 // Receiving: we publish kind 10019 (our relays, mints, and a P2PK key just for nutzaps) and listen
 // for kind 9321 events tagged with our pubkey; their proofs are locked to that key, so we redeem them.
 // Sending: read their 10019, lock ecash to their key on a mint they accept, and publish a 9321.
-S.nutzap = Object.assign({ enabled: false, since: 0, seen: [] }, S.nutzap || {});
-const NZ = S.nutzap;
+const NZ = liveSlice('nutzap', () => ({ enabled: false, since: 0, seen: [] }));
 const xonly = (pub) => (pub.length === 66 ? pub.slice(2) : pub);
 const lockKeyOf = (k) => (k.length === 64 ? '02' + k : k);
 export const nutzapsOn = () => !!NZ.enabled;
@@ -855,7 +894,7 @@ async function redeemNutzap(ev) {
     const proofs = ev.tags.filter((t) => t[0] === 'proof').map((t) => { try { return JSON.parse(t[1]); } catch { return null; } }).filter(Boolean);
     // Clamp NZ.since to now() so a forged future created_at can never poison nutzap sync permanently
     const done = () => { if (NZ.tries) delete NZ.tries[ev.id]; NZ.seen = [ev.id, ...NZ.seen].slice(0, 500); NZ.since = Math.max(NZ.since || 0, Math.min(now(), ev.created_at, nzRetryAt())); if (NZ.retryAt && ev.created_at <= NZ.retryAt) NZ.retryAt = 0; save(); };
-    if (!url || !proofs.length || !mintOf(url)) return done(); // only from mints we listed
+    if (!url || !C.okUnit(unit) || !proofs.length || !mintOf(url)) return done(); // only from mints we listed
     let t;
     try { t = C.parseToken(getEncodedToken({ mint: url, proofs, unit, memo: ev.content || undefined })); }
     catch { return done(); } // malformed proof payload: mark done so it doesn't error forever

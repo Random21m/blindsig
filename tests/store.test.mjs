@@ -27,6 +27,16 @@ test('normalize drops counters that are not whole numbers, keeps good ones', () 
 test('normalize survives non-objects', () => {
   for (const x of [null, undefined, 5, 'str', []]) assert.deepEqual(St.normalize(x).mints, []);
 });
+test('normalize strips prototype-polluting keys and sanitizes invalid backup settings', () => {
+  const raw = JSON.parse('{"__proto__":{"polluted":1},"unit":"bad|unit","settings":{"__proto__":{"polluted":2},"fiatCur":"USD/../evil","auditorUrl":"javascript:alert(1)","auditorApi":"http://evil.example"}}');
+  const s = St.normalize(raw);
+  assert.equal(({}).polluted, undefined);
+  assert.equal(Object.getPrototypeOf(s), Object.prototype);
+  assert.equal(s.unit, 'sat');
+  assert.equal(s.settings.fiatCur, 'USD');
+  assert.equal(s.settings.auditorUrl, St.DEFAULT_SETTINGS.auditorUrl);
+  assert.equal(s.settings.auditorApi, St.DEFAULT_SETTINGS.auditorApi);
+});
 
 test('normUrl', () => {
   assert.equal(St.normUrl('mint.example.com/'), 'https://mint.example.com');

@@ -53,7 +53,7 @@ export function nostrUI(x) {
       });
       $('#hs', b).onchange = (e) => {
         const v = e.target.value.trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
-        if (!v || !/^[a-z0-9.-]+(?::\d+)?$/i.test(v)) { toast('Invalid server host', 'err'); return; }
+        if (!N.validNpcHost(v)) { toast('Invalid server host', 'err'); return; }
         n.host = v; n.address = ''; n.lastCheck = 0; save();
         N.startAll();
         if (n.enabled) N.npcRefresh().then(lnaddr).catch((er) => toast(niceErr(er), 'err'));
@@ -134,7 +134,7 @@ export function nostrUI(x) {
       <button class="btn wide" id="wb">Build web of trust</button>
       <button class="btn wide" id="wo">Crawl ODELL’s web of trust</button><p class="dim small" id="wp"></p>`, (b) => {
       const cnp = $('#cnp', b); if (cnp) cnp.onclick = () => copy(N.npubOf(pk), 'npub copied');
-      const cns = $('#cns', b); if (cns) cns.onclick = () => copy(N.nsecOfSigner(), 'nsec copied. Keep it secret.');
+      const cns = $('#cns', b); if (cns) cns.onclick = async () => { if (await L.authorize('Copy your Nostr private key')) copy(N.nsecOfSigner(), 'nsec copied. Keep it secret.'); };
       $$('input[name=sg]', b).forEach((r) => (r.onchange = async () => {
         const v = r.value, box = $('#sgx', b);
         if (v === 'seed') { await N.setSigner('seed'); nostr(); return; }

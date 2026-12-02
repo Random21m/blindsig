@@ -13,8 +13,10 @@ import { S, save, getProofs, setProofs, addProofs, sum, mintOf, fmt, normUrl } f
 import * as C from './core.js';
 import * as N from './nostr.js';
 
-S.nip60 = Object.assign({ enabled: false, events: {}, sig: {}, bal: {}, lastSync: 0, lastError: '' }, S.nip60 || {});
-const W = S.nip60;
+const NIP60_DEF = () => ({ enabled: false, events: {}, sig: {}, bal: {}, lastSync: 0, lastError: '' });
+S.nip60 = Object.assign(NIP60_DEF(), S.nip60 && typeof S.nip60 === 'object' ? S.nip60 : {});
+const ensureW = () => (S.nip60 && typeof S.nip60 === 'object' ? S.nip60 : (S.nip60 = NIP60_DEF()));
+const W = new Proxy({}, { get: (_, p) => ensureW()[p], set: (_, p, v) => { ensureW()[p] = v; return true; }, deleteProperty: (_, p) => delete ensureW()[p], has: (_, p) => p in ensureW() });
 const now = () => Math.floor(Date.now() / 1000);
 const CHUNK = 100; // proofs per token event: keeps events well under relay size limits
 const k2 = (url, unit) => `${url}|${unit}`;
@@ -61,8 +63,11 @@ async function fetchLive(sg) {
     seen.add(ev.id);
     let d; try { d = JSON.parse(await sg.dec(ev.content)); } catch { continue; } // not ours to read
     if (!d || !d.mint || !Array.isArray(d.proofs)) continue;
+    const mint = normUrl(d.mint), unit = d.unit || 'sat';
+    let okMint = false; try { const u = new URL(mint); okMint = (u.protocol === 'https:' || u.protocol === 'http:') && !!u.hostname; } catch {}
+    if (!okMint || !C.okUnit(unit)) continue;
     (d.del || []).forEach((id) => gone.add(id));
-    live.push({ id: ev.id, at: ev.created_at, mint: normUrl(d.mint), unit: d.unit || 'sat', proofs: d.proofs });
+    live.push({ id: ev.id, at: ev.created_at, mint, unit, proofs: d.proofs });
   }
   const wallet = wal.sort((a, b) => b.created_at - a.created_at)[0] || null;
   return { live: live.filter((e) => !gone.has(e.id)), wallet };
@@ -180,12 +185,20 @@ async function doSync(gen) {
           if (!mintOf(url)) await C.addMint(url);
           const w = await C.walletFor(url, unit);
           if (foreign.length) {
-            const g = await w.groupProofsByState(normalizeProofAmounts(foreign));
-            if (g.pending.length) { report.skipped.push(key); return; } // in flight elsewhere: wait
-            if (g.unspent.length) {
-              addProofs(url, g.unspent, unit);
-              const amt = sum(g.unspent); report.added += unit === 'sat' ? amt : 0;
-              C.H({ kind: 'ecash-in', amount: amt, unit, mint: url, status: 'done', memo: 'from your Nostr wallet', sync: true });
+            if (w.keyChain?.getKeyset) {
+              foreign = foreign.filter((p) => {
+                let ks; try { ks = w.keyChain.getKeyset(p.id); } catch {}
+                return !ks || !ks.unit || ks.unit === unit;
+              });
+            }
+            if (foreign.length) {
+              const g = await w.groupProofsByState(normalizeProofAmounts(foreign));
+              if (g.pending.length) { report.skipped.push(key); return; } // in flight elsewhere: wait
+              if (g.unspent.length) {
+                addProofs(url, g.unspent, unit);
+                const amt = sum(g.unspent); report.added += unit === 'sat' ? amt : 0;
+                C.H({ kind: 'ecash-in', amount: amt, unit, mint: url, status: 'done', memo: 'from your Nostr wallet', sync: true });
+              }
             }
           }
           // another app has been at this mint's ecash: whatever it spent is gone here too

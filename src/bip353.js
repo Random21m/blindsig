@@ -33,15 +33,18 @@ const txtOf = (rec) => {
 export const parseName = (s) => {
   const m = String(s).trim().replace(/^₿/, '').match(/^([a-z0-9._+-]+)@([a-z0-9-]+(?:\.[a-z0-9-]+)+)$/i);
   if (!m) return null;
-  const user = m[1].toLowerCase();
-  if (user.startsWith('.') || user.endsWith('.') || user.includes('..')) return null;
-  return { user, domain: m[2].toLowerCase() };
+  const user = m[1].toLowerCase(), domain = m[2].toLowerCase();
+  if (user.startsWith('.') || user.endsWith('.') || user.includes('..') || user.length > 63 || domain.length > 200) return null;
+  if (domain.split('.').some((l) => l.length > 63)) return null;
+  return { user, domain };
 };
+const okDnsName = (s) => typeof s === 'string' && s.length > 1 && s.length <= 254 && /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)+\.?$/i.test(s) && s.replace(/\.$/, '').split('.').every((l) => l.length >= 1 && l.length <= 63);
 // returns the bitcoin: URI for the name, or throws with a reason
 export async function resolve(input, { lookUp = dnssecLookUp, resolve: res = resolver, date, trustAnchors } = {}) {
   const n = parseName(input);
   if (!n) throw new Error('not a ₿name@domain');
   let name = `${n.user}.user._bitcoin-payment.${n.domain}.`;
+  const visited = new Set([name]);
   const opts = { ...(date ? { dateOrPeriod: date } : {}), ...(trustAnchors ? { trustAnchors } : {}) };
   for (let hop = 0; hop < 6; hop++) {
     let r = null, txtErr = null;
@@ -54,7 +57,13 @@ export async function resolve(input, { lookUp = dnssecLookUp, resolve: res = res
     }
     // names may point elsewhere with a CNAME, which has to be signed too
     let c = null; try { c = await lookUp(new Question(name, 'CNAME'), res, opts); } catch {}
-    if (c && c.status === SecurityStatus.SECURE && c.result.records.length === 1) { name = String(c.result.records[0].dataFields).toLowerCase().replace(/\.?$/, '.'); continue; }
+    if (c && c.status === SecurityStatus.SECURE && c.result.records.length === 1) {
+      const target = String(c.result.records[0].dataFields || '').toLowerCase().replace(/\.?$/, '.');
+      if (!okDnsName(target) || visited.has(target)) throw new Error('too many redirects for this name');
+      visited.add(target);
+      name = target;
+      continue;
+    }
     if (r && r.status === SecurityStatus.INSECURE) throw new Error('this domain isn’t protected by DNSSEC');
     if (r && r.status === SecurityStatus.BOGUS) throw new Error('the DNS signatures for this name don’t check out');
     if (txtErr && /DNSSEC|signature|bogus/i.test(String(txtErr.message))) throw new Error('the DNS signatures for this name don’t check out');

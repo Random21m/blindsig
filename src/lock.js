@@ -34,6 +34,7 @@ const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'];
 export function pinPad(root, { len = 6, title, sub = '', onPin, extra = '', lenSwitch = false }) {
   let pin = '', busy = false;
   if (root._key) document.removeEventListener('keydown', root._key);
+  clearTimeout(root._w); root._w = null;
   root.innerHTML = `<div class="pinpad">
     <h2 id="plT" class="pt" tabindex="-1">${esc(title)}</h2>
     <p class="ps" id="plS">${esc(sub)}</p>
@@ -46,6 +47,7 @@ export function pinPad(root, { len = 6, title, sub = '', onPin, extra = '', lenS
   const draw = () => { D.innerHTML = dots(pin.length, len); };
   const msg = (s, bad) => { M.textContent = s ? t(s) : ''; M.classList.toggle('bad', !!bad); };
   const wait = () => {
+    if (!root.isConnected) { clearTimeout(root._w); root._w = null; return false; }
     const m = meta(), left = Math.ceil((m.until - Date.now()) / 1000);
     if (left <= 0) return false;
     msg(left >= 60 ? `Too many tries. Wait ${Math.ceil(left / 60)} min.` : `Too many tries. Wait ${left} s.`, true);
@@ -57,7 +59,7 @@ export function pinPad(root, { len = 6, title, sub = '', onPin, extra = '', lenS
     let r;
     try { r = await onPin(pin); } catch { r = 'Something went wrong. Try again.'; }
     busy = false;
-    if (r === true) return;
+    if (r === true || !root.isConnected) return;
     pin = ''; draw();
     FX.fail(D);
     msg(typeof r === 'string' ? r : '', true);
@@ -100,9 +102,10 @@ export function pinPad(root, { len = 6, title, sub = '', onPin, extra = '', lenS
   return { setMsg: msg, get len() { return len; } };
 }
 
-let overlay = null, overlayMode = null, pendingCancel = null;
+let overlay = null, overlayMode = null, pendingCancel = null, showGen = 0;
 // opts: { title, sub, cancel } — cancel: a Cancel button instead of "Forgot PIN?" (for confirming a send)
 function show(onDone, opts = {}) {
+  const myGen = ++showGen;
   const info = pinInfo() || { len: 6 };
   overlayMode = opts.cancel ? 'auth' : 'lock';
   pendingCancel = opts.cancel || null;
@@ -123,21 +126,26 @@ function show(onDone, opts = {}) {
     len: info.len, title: opts.title || 'Enter your PIN', sub: opts.sub || '', extra: forgot,
     onPin: async (pin) => {
       const ok = await onDone(pin);
+      if (myGen !== showGen) return true;
       if (!ok) { const m = failed(); return m.fails < 5 ? (m.fails === 4 ? 'Wrong PIN. 1 try left before a wait.' : 'Wrong PIN.') : 'Wrong PIN.'; }
       resetFails(); hide(); return true;
     },
   });
   const fp = box.querySelector('#plF'); if (fp) fp.onclick = () => forgotPin(box, () => show(onDone, opts));
-  const cx = box.querySelector('#plX'); if (cx) cx.onclick = () => { hide(); opts.cancel(); };
+  const cx = box.querySelector('#plX'); if (cx) cx.onclick = () => { if (myGen !== showGen) return; hide(); opts.cancel(); };
   const bb = box.querySelector('#plB');
   if (bb) bb.onclick = async () => {
     bb.disabled = true; pad.setMsg('');
     try {
       const pin = await bioUnlock();
+      if (myGen !== showGen) return;
       pad.setMsg('Checking…');
-      if (await onDone(pin)) { resetFails(); hide(); return; }
+      const ok = await onDone(pin);
+      if (myGen !== showGen) return;
+      if (ok) { resetFails(); hide(); return; }
       pad.setMsg('Face ID didn’t work this time. Use your PIN.', true);
     } catch (e) {
+      if (myGen !== showGen) return;
       // cancelled: say nothing; anything else: fall back to the PIN
       if (e?.name !== 'NotAllowedError' && e?.name !== 'AbortError') pad.setMsg('Face ID didn’t work this time. Use your PIN.', true);
     } finally { if (bb.isConnected) bb.disabled = false; }
@@ -148,7 +156,9 @@ function show(onDone, opts = {}) {
 }
 function hide() {
   if (!overlay) return;
-  document.removeEventListener('keydown', overlay.querySelector('.plbox')?._key);
+  showGen++;
+  const box = overlay.querySelector('.plbox');
+  if (box) { document.removeEventListener('keydown', box._key); clearTimeout(box._w); box._w = null; }
   overlay.hidden = true; overlay.innerHTML = '';
   overlayMode = null; pendingCancel = null;
   const [a, b] = overlay._prev || [false, false]; overlay._prev = null;
@@ -162,6 +172,7 @@ export const isShowing = () => !!overlay && !overlay.hidden;
 
 function forgotPin(box, backTo) {
   document.removeEventListener('keydown', box._key);
+  clearTimeout(box._w); box._w = null;
   box.innerHTML = `<div class="pinpad pforget"><h2 id="plT" class="pt" tabindex="-1">Forgot your PIN?</h2>
     <p>Your PIN can’t be recovered. It encrypts the wallet on this device, and nobody else has it.</p>
     <p>To get back in, reset blindsig on this device, then restore it with your seed phrase. Your ecash comes back from your mints.</p>

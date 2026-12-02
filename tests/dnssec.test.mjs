@@ -23,3 +23,18 @@ test('a huge exponent or modulus is refused at once instead of keeping the page 
   assert.equal(verify('sha256', Buffer.from('x'), { dnssecRaw: bigN, alg: 8 }, Buffer.alloc(2048, 1)), false);
   assert.ok(Date.now() - t0 < 500, 'refused without doing the maths');
 });
+test('short buffers, even exponents, and even moduli are refused; leading-zero moduli verify cleanly', () => {
+  assert.equal(verify('sha256', Buffer.from('x'), { dnssecRaw: Buffer.from([1]), alg: 8 }, Buffer.alloc(128, 1)), false);
+  const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, publicExponent: 65537 });
+  const jwk = publicKey.export({ format: 'jwk' });
+  const nBuf = Buffer.from(jwk.n, 'base64url');
+  const msg = Buffer.from('hello dns'), sig = sign('sha256', msg, privateKey);
+  // even exponent refused
+  assert.equal(verify('sha256', msg, { dnssecRaw: dnskeyRaw(nBuf, 4), alg: 8 }, sig), false);
+  // even modulus refused
+  const evenN = Buffer.from(nBuf); evenN[evenN.length - 1] &= 0xfe;
+  assert.equal(verify('sha256', msg, { dnssecRaw: dnskeyRaw(evenN, 65537), alg: 8 }, sig), false);
+  // modulus with leading zero bytes still verifies
+  const paddedN = Buffer.concat([Buffer.from([0, 0]), nBuf]);
+  assert.equal(verify('sha256', msg, { dnssecRaw: dnskeyRaw(paddedN, 65537), alg: 8 }, sig), true);
+});

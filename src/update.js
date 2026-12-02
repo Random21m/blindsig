@@ -30,7 +30,11 @@ async function clearShell() {
     if (!probe.ok) return;
   } catch { return; }
   try { await reg?.unregister(); } catch {}
-  try { for (const k of await caches.keys()) await caches.delete(k); } catch {}
+  try {
+    for (const k of await caches.keys()) {
+      if (k.startsWith('blindsig-shell-') || /^shell-[0-9a-z]{6,12}$/.test(k)) await caches.delete(k);
+    }
+  } catch {}
   try { await Promise.all(['./', './index.html', './app.js'].map((u) => fetch(u, { cache: 'reload' }))); } catch {}
 }
 // which build the controlling service worker is (null if it can't say: an older worker, or none)
