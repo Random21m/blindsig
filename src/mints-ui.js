@@ -11,6 +11,11 @@ export const SUGGESTED = [
   { url: 'https://mint.coinos.io', note: 'Coinos. Real sats.' },
 ];
 
+export function mintRowUnit(m, activeUnit = S.unit) {
+  const units = Array.isArray(m?.units) && m.units.length ? m.units : ['sat'];
+  return units.includes(activeUnit) ? activeUnit : units[0];
+}
+
 export function mintsUI(x) {
   const {
     $, $$, sheet, closeSheet, toast, copy, nope, niceErr, withBusy, kv, toggle,
@@ -24,7 +29,7 @@ export function mintsUI(x) {
     const restoring = isRestoring();
     const rows = S.mints.map((m) => `<li class="mint ${m.url === S.active ? 'act' : ''}">
         <button class="pick" data-u="${esc(m.url)}"><span class="mk" aria-hidden="true">${m.url === S.active ? '●' : '○'}</span>
-        ${(() => { const u = (m.units || ['sat']).includes(S.unit) ? S.unit : 'sat', amt = st.hideAmounts ? HIDDEN : fmt(bal(m.url, u), u), long = amt.length > 12;
+        ${(() => { const u = mintRowUnit(m, S.unit), amt = st.hideAmounts ? HIDDEN : fmt(bal(m.url, u), u), long = amt.length > 12;
           return `<span class="mt"><b data-notr>${esc(mintLabel(m))}</b><small>${esc(host(m.url))}${(m.units || []).length > 1 ? ' · ' + esc(m.units.map(unitLabel).join(' ')) : ''}</small>${long ? `<span class="mb">${esc(amt)}</span>` : ''}</span>
         ${long ? '<span></span>' : `<span class="mb">${esc(amt)}</span>`}`; })()}</button>
         <button class="info" data-u="${esc(m.url)}" aria-label="Details for ${esc(mintLabel(m))}">i</button></li>`).join('');

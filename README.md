@@ -216,6 +216,8 @@ blindsig is a static site, so any HTTPS host works. Service workers and the came
 ```sh
 npm install
 npm run build      # bundles src/main.js and public/ into docs/
+npm run typecheck  # static JS type check across src/
+npm test           # runs unit tests
 ```
 
 - **GitHub Pages:** Settings → Pages → Deploy from branch → `main`, `/docs`.
