@@ -113,7 +113,7 @@ function show(onDone, opts = {}) {
   overlay.id = 'pinLock'; overlay.setAttribute('role', 'dialog'); overlay.setAttribute('aria-modal', 'true'); overlay.setAttribute('aria-labelledby', 'plT');
   overlay.hidden = false;
   document.body.appendChild(overlay);
-  const app = document.querySelector('.app'), sh = document.getElementById('sheet');
+  const app = /** @type {HTMLElement | null} */ (document.querySelector('.app')), sh = document.getElementById('sheet');
   if (!overlay._prev) overlay._prev = [app?.inert, sh?.inert];
   if (app) app.inert = true;
   if (sh) sh.inert = true;
@@ -131,9 +131,9 @@ function show(onDone, opts = {}) {
       resetFails(); hide(); return true;
     },
   });
-  const fp = box.querySelector('#plF'); if (fp) fp.onclick = () => forgotPin(box, () => show(onDone, opts));
-  const cx = box.querySelector('#plX'); if (cx) cx.onclick = () => { if (myGen !== showGen) return; hide(); opts.cancel(); };
-  const bb = box.querySelector('#plB');
+  const fp = /** @type {HTMLButtonElement | null} */ (box.querySelector('#plF')); if (fp) fp.onclick = () => forgotPin(box, () => show(onDone, opts));
+  const cx = /** @type {HTMLButtonElement | null} */ (box.querySelector('#plX')); if (cx) cx.onclick = () => { if (myGen !== showGen) return; hide(); opts.cancel(); };
+  const bb = /** @type {HTMLButtonElement | null} */ (box.querySelector('#plB'));
   if (bb) bb.onclick = async () => {
     bb.disabled = true; pad.setMsg('');
     try {
@@ -152,18 +152,18 @@ function show(onDone, opts = {}) {
   };
   I18N.translateTree(overlay);
   if (!overlay._focus) overlay._focus = document.activeElement;
-  box.querySelector('#plT').focus({ preventScroll: true });
+  /** @type {HTMLElement | null} */ (box.querySelector('#plT'))?.focus({ preventScroll: true });
 }
 function hide() {
   if (!overlay) return;
   showGen++;
-  const box = overlay.querySelector('.plbox');
+  const box = /** @type {any} */ (overlay.querySelector('.plbox'));
   if (box) { document.removeEventListener('keydown', box._key); clearTimeout(box._w); box._w = null; }
   overlay.hidden = true; overlay.innerHTML = '';
   overlayMode = null; pendingCancel = null;
   const [a, b] = overlay._prev || [false, false]; overlay._prev = null;
   const back = overlay._focus; overlay._focus = null;
-  const app = document.querySelector('.app'), sh = document.getElementById('sheet');
+  const app = /** @type {HTMLElement | null} */ (document.querySelector('.app')), sh = document.getElementById('sheet');
   if (app) app.inert = !!a;
   if (sh) sh.inert = !!b;
   try { back?.focus?.({ preventScroll: true }); } catch {}

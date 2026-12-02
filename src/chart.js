@@ -1,6 +1,7 @@
 import { dateLocale } from './i18n.js';
 // Live bitcoin price chart: Coinbase's public price history, drawn as a small SVG line.
 // No keys, no account; the same host the price chip already uses.
+/** @type {Array<[string, string, string, number]>} */
 export const RANGES = [
   // [tab, Coinbase period, label, how long a fetched series stays fresh]
   ['1H', 'hour', 'Past hour', 30e3],

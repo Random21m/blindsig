@@ -18,17 +18,18 @@ const now = () => Math.floor(Date.now() / 1000);
 
 /* ---------------- state ---------------- */
 const NOSTR_DEF = () => ({ relays: [...DEFAULT_RELAYS], signer: 'seed', nsec: '', bunker: null, lastDM: 0, seenDM: [], wot: null, backup: false, backupTs: 0 });
+/** @template T @param {string} k @param {() => T} def @returns {T & Record<string, any>} */
 const liveSlice = (k, def) => {
   const ensure = () => (S[k] && typeof S[k] === 'object' ? S[k] : (S[k] = def()));
   S[k] = Object.assign(def(), S[k] && typeof S[k] === 'object' ? S[k] : {});
-  return new Proxy({}, { get: (_, p) => ensure()[p], set: (_, p, v) => { ensure()[p] = v; return true; }, deleteProperty: (_, p) => delete ensure()[p], has: (_, p) => p in ensure() });
+  return /** @type {any} */ (new Proxy({}, { get: (_, p) => ensure()[p], set: (_, p, v) => { ensure()[p] = v; return true; }, deleteProperty: (_, p) => delete ensure()[p], has: (_, p) => p in ensure() }));
 };
 const N = liveSlice('nostr', NOSTR_DEF);
 S.npc = Object.assign({ enabled: false, host: 'npub.cash', address: '', mint: '', auto: true, showOnReceive: true, lastCheck: 0 }, S.npc || {});
 S.pr = Object.assign({ enabled: false, auto: true, requests: [] }, S.pr || {});
 S.nwc = Object.assign({ enabled: false, conn: null, seen: [] }, S.nwc || {});
 const events = new EventTarget();
-export const on = (name, f) => events.addEventListener(name, (e) => f(e.detail));
+export const on = (name, f) => events.addEventListener(name, (e) => f(/** @type {CustomEvent} */ (e).detail));
 const emit = (name, detail) => events.dispatchEvent(new CustomEvent(name, { detail }));
 
 export const pool = new SimplePool({ enableReconnect: true });
@@ -176,14 +177,14 @@ export async function queryAnswered(urls, filter, ms = 6000) {
   await Promise.all([...new Set(urls)].map(async (url) => {
     try {
       const r = await pool.ensureRelay(url, { connectionTimeout: ms });
-      await new Promise((res, rej) => {
+      await /** @type {Promise<void>} */ (new Promise((res, rej) => {
         let sub; const t = setTimeout(() => { try { sub?.close('timed out'); } catch {} rej(new Error('timed out')); }, ms);
         sub = r.subscribe([filter], {
           eoseTimeout: ms * 2, // our own timer decides; the library's fallback would count a silent relay as answered
           onevent: (ev) => found.set(ev.id, ev),
           oneose: () => { clearTimeout(t); answered++; try { sub.close(); } catch {} res(); },
         });
-      });
+      }));
     } catch {}
   }));
   return { events: [...found.values()], answered, total };
@@ -289,6 +290,7 @@ async function incoming(token, req, payload) {
 }
 
 /* ---------------- payment requests (NUT-18) ---------------- */
+/** @param {{ amount?: number, unit?: string, memo?: string, mint?: string, lock?: boolean }} [opts] */
 export function createRequest({ amount, unit = S.unit, memo, mint, lock } = {}) {
   const id = bytesToHex(crypto.getRandomValues(new Uint8Array(8)));
   let nut10;
@@ -334,6 +336,7 @@ export function requestFee(r, url) {
 export function deleteRequest(id) { S.pr.requests = S.pr.requests.filter((r) => r.id !== id); save(); }
 // create the token and deliver it over the request's transport, or with `deliver(token)` for a
 // request that has none (a shop terminal read over NFC takes the token back the same way)
+/** @param {any} r @param {number} amount @param {{ deliver?: (token: string) => Promise<any> }} [opts] */
 export async function payRequest(r, amount, { deliver } = {}) {
   if (!r.transport && !deliver) throw new Error('this request has no way to deliver the payment');
   if (!requestMintOk(r, S.active)) throw new Error('select one of the mints the request accepts');
@@ -782,11 +785,12 @@ export async function publishReview(url, rating, text) {
 }
 
 /* ---------------- web of trust ---------------- */
+/** @param {string} [rootNpubOrHex] @param {(msg: string) => void} [onProgress] */
 export async function buildWot(rootNpubOrHex, onProgress = () => {}) {
   let root = rootNpubOrHex?.trim();
   if (!root) root = (await signer()).pubkey;
   else if (/^npub1/i.test(root)) {
-    const d = nip19.decode(root);
+    const d = /** @type {any} */ (nip19.decode(root));
     if (d.type !== 'npub') throw new Error('Enter a valid npub or 64-character hex public key');
     root = d.data;
   } else if (/^[0-9a-f]{64}$/i.test(root)) {
@@ -907,7 +911,7 @@ async function redeemNutzap(ev) {
 }
 // someone's nutzap info: the key to lock to, the mints they accept, the relays they read
 export async function nutzapInfo(target) {
-  const d = nip19.decode(target.trim().replace(/^nostr:/i, ''));
+  const d = /** @type {any} */ (nip19.decode(target.trim().replace(/^nostr:/i, '')));
   const pk = d.type === 'npub' ? d.data : d.type === 'nprofile' ? d.data.pubkey : null;
   if (!pk) throw new Error('not an npub');
   const extra = d.type === 'nprofile' ? remoteRelays(d.data.relays) : [];
