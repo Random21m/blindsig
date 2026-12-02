@@ -40,3 +40,22 @@ test('two tabs: a tab that wakes up with an old copy gives way instead of overwr
   await C.initStore();
   assert.equal(C.S.counters.ks, 9, "B's newer saves survive");
 });
+
+test('PIN: a tab sitting on the PIN pad unlocks with the new PIN after another tab changes it', async () => {
+  env.ls.data.clear(); env.idb.data.clear();
+  const A = await import('../src/store.js?tabH');
+  await A.initStore();
+  A.S.mnemonic = 'x'; A.S.counters = { ks: 1 };
+  await A.setPin('1234');
+  // tab B starts and sits on the PIN pad with the old envelope
+  const B = await import('../src/store.js?tabI');
+  assert.equal((await B.initStore()).locked, true);
+  // tab A changes the PIN and updates state
+  A.S.counters.ks = 7;
+  await A.setPin('5678');
+  A.freezeStore();
+  // tab B must reject the old PIN and accept the new PIN
+  assert.equal(await B.unlock('1234'), false, 'old PIN is refused');
+  assert.equal(await B.unlock('5678'), true, 'new PIN unlocks refreshed envelope');
+  assert.equal(B.S.counters.ks, 7);
+});

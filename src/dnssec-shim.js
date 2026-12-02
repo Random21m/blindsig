@@ -32,18 +32,18 @@ const DIGEST_INFO = {
   10: [sha512, hex('3051300d060960864801650304020305000440')], // RSA/SHA-512
 };
 function rsaVerify(alg, raw, msg, sig) {
-  const spec = DIGEST_INFO[alg]; if (!spec) return false;
+  const spec = DIGEST_INFO[alg]; if (!spec || raw.length < 3) return false;
   let start = 1, elen = raw[0];
   if (elen === 0) { elen = (raw[1] << 8) | raw[2]; start = 3; }
   // lengths are checked on the raw bytes first: even turning a huge number into a BigInt is slow
-  if (elen < 1 || elen > 8 || raw.length - start - elen > 513) return false;
+  if (elen < 1 || elen > 8 || raw.length < start + elen + 128 || raw.length - start - elen > 513) return false;
   const e = toBig(raw.subarray(start, start + elen)), nb = raw.subarray(start + elen);
   const n = toBig(nb);
   // sizes are bounded before any maths: a hostile zone could otherwise hand us a huge exponent or modulus and keep
   // the page busy for minutes (real keys: e is 65537 and n is 2048 or 4096 bits)
   const nBits = n.toString(2).length;
-  if (nBits < 1024 || nBits > 4096 || e < 3n || e.toString(2).length > 32) return false;
-  const k = nb.length - (nb[0] === 0 ? 1 : 0);
+  if (nBits < 1024 || nBits > 4096 || (n & 1n) === 0n || e < 3n || (e & 1n) === 0n || e.toString(2).length > 32) return false;
+  const k = (nBits + 7) >> 3;
   if (sig.length > k) return false;
   const s = toBig(sig); if (s >= n) return false;
   const em = toBytes(modPow(s, e, n), k);

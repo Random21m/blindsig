@@ -56,3 +56,29 @@ test('nutzaps: a flood of events is worked off a few at a time and the queue is 
   for (let i = 0; i < 50 && (N._nutzapLoad().active || N._nutzapLoad().queued); i++) await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(N._nutzapLoad(), { active: 0, queued: 0 });
 });
+
+test('payRequest: HTTP POST transport rejects localhost, LAN, IP, and non-HTTPS endpoints before spending', async () => {
+  S.active = 'https://mint.example.com'; S.unit = 'sat';
+  for (const target of ['http://evil.example/pay', 'https://localhost/pay', 'https://127.0.0.1/pay', 'https://printer.local/pay', 'https://router/pay', 'https://192.168.1.1/pay', 'https://u:p@evil.example/pay']) {
+    const r = { unit: 'sat', mints: [], strict: false, methods: [], transport: { type: 'post', target } };
+    await assert.rejects(() => N.payRequest(r, 10), /invalid payment request endpoint|must use HTTPS/, target);
+  }
+});
+
+test('buildWot: refuses nsec or invalid keys without querying relays', async () => {
+  const orig = N.pool.querySync; let queried = false;
+  N.pool.querySync = async () => { queried = true; return []; };
+  try {
+    await assert.rejects(() => N.buildWot('nsec1vl029mgpspedva04g90vltkh6fvh240zqtv9k0t9af8935ke9laqsnlfe5'), /valid npub/);
+    await assert.rejects(() => N.buildWot('not-a-key'), /valid npub/);
+  } finally { N.pool.querySync = orig; }
+  assert.equal(queried, false, 'relays were never contacted with invalid or secret input');
+});
+
+test('validNpcHost: accepts public domains and rejects local, IP, or path-injected hosts', () => {
+  assert.equal(N.validNpcHost('npub.cash'), true);
+  assert.equal(N.validNpcHost('pay.example.org:8443'), true);
+  for (const bad of ['', 'localhost', '127.0.0.1', '192.168.1.5', 'router.local', 'intranet', 'evil.com/path', 'user@evil.com', 'evil.com?x=1']) {
+    assert.equal(N.validNpcHost(bad), false, bad);
+  }
+});

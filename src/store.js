@@ -2,7 +2,7 @@
 import { serializeProofs, deserializeProofs, sumProofs } from '@cashu/cashu-ts';
 
 export const KEY = 'blindsig.v1';
-export const VERSION = '1.26.3';
+export const VERSION = '1.26.4';
 
 export const DEFAULT_SETTINGS = {
   theme: 'green', // green (the default) | bitcoin | nuts | sky | zap | gray
@@ -65,24 +65,44 @@ function load() {
   return s;
 }
 
+export const FIAT_CURRENCIES = ['USD', 'EUR', 'GBP', 'CAD', 'CHF', 'AUD', 'JPY', 'BRL', 'MXN', 'INR', 'ZAR', 'NZD', 'SEK', 'NOK', 'DKK', 'PLN', 'CZK', 'TRY', 'ARS', 'NGN'];
+const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+function cleanObj(o) {
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return {};
+  const out = {};
+  for (const [k, v] of Object.entries(o)) if (!BAD_KEYS.has(k)) out[k] = v;
+  return out;
+}
+function safeCfgUrl(u, fallback) {
+  try {
+    const p = new URL(String(u || '').trim());
+    const local = p.hostname === 'localhost' || p.hostname === '127.0.0.1';
+    if (p.protocol === 'https:' || (local && p.protocol === 'http:')) return (p.origin + p.pathname).replace(/\/+$/, '');
+  } catch {}
+  return fallback;
+}
+
 export const S = load();
 // a saved state or backup file may be old, damaged or hand-edited: every top-level field must have
 // the shape the wallet expects (an array where it maps, an object where it looks things up), or the
 // first payment after loading it would throw half way through
 export function normalize(s) {
   const b = blank();
-  s = Object.assign(blank(), s && typeof s === 'object' && !Array.isArray(s) ? s : {});
+  s = Object.assign(blank(), cleanObj(s));
   for (const k of Object.keys(b)) {
     const want = b[k];
     if (Array.isArray(want)) { if (!Array.isArray(s[k])) s[k] = want; }
-    else if (want && typeof want === 'object') { if (!s[k] || typeof s[k] !== 'object' || Array.isArray(s[k])) s[k] = want; }
+    else if (want && typeof want === 'object') { s[k] = cleanObj(s[k]); }
   }
   // counters are whole numbers; anything else would derive the wrong secrets (NUT-13)
   for (const [id, n] of Object.entries(s.counters)) { if (!Number.isSafeInteger(n) || n < 0) delete s.counters[id]; }
   for (const [k, v] of Object.entries(s.proofs)) { if (!Array.isArray(v)) s.proofs[k] = []; }
-  if (typeof s.unit !== 'string' || !s.unit) s.unit = 'sat';
-  s.settings = { ...DEFAULT_SETTINGS, ...(s.settings || {}) };
+  if (typeof s.unit !== 'string' || !/^[a-z0-9_-]{1,16}$/i.test(s.unit)) s.unit = 'sat';
+  s.settings = { ...DEFAULT_SETTINGS, ...cleanObj(s.settings) };
   s.settings.theme = normTheme(s.settings.theme);
+  if (!FIAT_CURRENCIES.includes(s.settings.fiatCur)) s.settings.fiatCur = DEFAULT_SETTINGS.fiatCur;
+  s.settings.auditorUrl = safeCfgUrl(s.settings.auditorUrl, DEFAULT_SETTINGS.auditorUrl);
+  s.settings.auditorApi = safeCfgUrl(s.settings.auditorApi, DEFAULT_SETTINGS.auditorApi);
   return s;
 }
 
@@ -198,6 +218,10 @@ export async function isDecoyPin(pin) { return !!env?.alt && slot === 'main' && 
 export async function isMainPin(pin) { return !!env && slot === 'main' && !!(await tryKey(pin, env)); }
 // first unlock after a cold start: decrypt the saved state into S
 export async function unlock(pin) {
+  // another tab may have saved (or changed the PIN / decoy) while this one sat on the PIN pad:
+  // refresh the envelope BEFORE checking the PIN so new salt/keys are used
+  if (lockedRaw) { try { await refreshLocked(); } catch {} }
+  if (!env) return false;
   // both checks always run, side by side, so the decoy PIN takes no longer than the real one
   const [k, ka] = await Promise.all([tryKey(pin, env), env.alt ? tryKey(pin, env.alt) : null]);
   if (!k && !ka) return false;
@@ -206,8 +230,6 @@ export async function unlock(pin) {
   // seal the open wallet's state into the other one's place on the next save.
   if (!lockedRaw && key) return useAlt ? slot === 'alt' : slot === 'main';
   if (lockedRaw) {
-    // another tab may have saved while this one sat on the PIN pad: decrypt what is stored now, not what was read at start
-    try { await refreshLocked(); } catch {}
     const st = normalize(JSON.parse(await open_(useAlt ? ka : k, useAlt ? env.alt : lockedRaw)));
     for (const x of Object.keys(S)) delete S[x];
     Object.assign(S, st);
@@ -461,7 +483,6 @@ export const toBase = (txt, unit = S.unit) => {
   if (d === 0 && !Number.isInteger(v)) return 0; // never round 1.5 sat up to 2
   return Math.round(v * 10 ** d);
 };
-export const FIAT_CURRENCIES = ['USD', 'EUR', 'GBP', 'CAD', 'CHF', 'AUD', 'JPY', 'BRL', 'MXN', 'INR', 'ZAR', 'NZD', 'SEK', 'NOK', 'DKK', 'PLN', 'CZK', 'TRY', 'ARS', 'NGN'];
 export function fiatOf(sats) {
   const p = S.price[S.settings.fiatCur];
   if (!p) return '';
