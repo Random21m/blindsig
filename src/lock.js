@@ -1,6 +1,6 @@
 // PIN lock: the full-screen PIN pad shown at startup (before the wallet is decrypted) and
 // after the app has been in the background. Also the reusable pad for setting a PIN.
-import { checkPin, unlock, pinInfo, wipeStore, KEY, esc, decoyOn, flushSave } from './store.js';
+import { checkPin, unlock, pinInfo, wipeStore, KEY, esc, decoyOn, flushSave, normTheme } from './store.js';
 import * as I18N from './i18n.js';
 import * as FX from './fx.js';
 import { bioOn, bioUnlock, bioLabel } from './bio.js';
@@ -169,7 +169,7 @@ function forgotPin(box, backTo) {
 
 // cold start: theme + language from the unencrypted header, then wait for the right PIN
 export async function coldUnlock(pub) {
-  document.documentElement.dataset.accent = pub.theme || 'green';
+  document.documentElement.dataset.accent = normTheme(pub.theme);
   await I18N.setLang(pub.lang || I18N.detect());
   I18N.startObserver();
   await new Promise((done) => show(async (pin) => { const ok = await unlock(pin); if (ok) setTimeout(done, 0); return ok; }));

@@ -5,7 +5,7 @@ export const KEY = 'blindsig.v1';
 export const VERSION = '1.26.3';
 
 export const DEFAULT_SETTINGS = {
-  theme: 'green', // green | white | amber | orange | gray
+  theme: 'green', // green (the default) | bitcoin | nuts | sky | zap | gray
   lang: '', // '' = follow the device language
   keypad: true,
   sounds: true,
@@ -61,6 +61,7 @@ function load() {
     s.v = 2;
   }
   s.settings = { ...DEFAULT_SETTINGS, ...(s.settings || {}) };
+  s.settings.theme = normTheme(s.settings.theme);
   return s;
 }
 
@@ -81,6 +82,7 @@ export function normalize(s) {
   for (const [k, v] of Object.entries(s.proofs)) { if (!Array.isArray(v)) s.proofs[k] = []; }
   if (typeof s.unit !== 'string' || !s.unit) s.unit = 'sat';
   s.settings = { ...DEFAULT_SETTINGS, ...(s.settings || {}) };
+  s.settings.theme = normTheme(s.settings.theme);
   return s;
 }
 
@@ -160,7 +162,7 @@ export async function initStore() {
     env = { ...parsed }; delete env.iv; delete env.ct;
     for (const k of Object.keys(S)) delete S[k];
     Object.assign(S, blank());
-    if (parsed.pub?.theme) S.settings.theme = parsed.pub.theme;
+    if (parsed.pub?.theme) S.settings.theme = normTheme(parsed.pub.theme);
     if (parsed.pub?.lang) S.settings.lang = parsed.pub.lang;
     if (parsed.pub?.fx) Object.assign(S.settings, parsed.pub.fx);
     return { locked: true, pub: parsed.pub || {} };
@@ -373,6 +375,10 @@ export async function wipeStore() {
   return true;
 }
 export const storageKind = () => (db ? 'IndexedDB' : 'localStorage');
+// themes that were renamed or removed keep a sensible colour: white -> default, amber -> zap, burnt orange -> nuts
+const THEME_KEYS = ['green', 'bitcoin', 'nuts', 'sky', 'zap', 'gray'];
+const THEME_LEGACY = { white: 'green', amber: 'zap', orange: 'nuts' };
+export const normTheme = (t) => (THEME_KEYS.includes(t) ? t : THEME_LEGACY[t] || 'green');
 export const set = () => S.settings;
 // "Reset settings" puts preferences back to DEFAULT_SETTINGS. It leaves out the big-send PIN check
 // (turning it off would help whoever holds the unlocked phone), and it never touches the seed,

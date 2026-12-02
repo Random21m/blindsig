@@ -32,7 +32,7 @@
 </p>
 
 <p align="center">
-  <a href="https://random21m.github.io/blindsig/"><img src="assets/hero.png" alt="blindsig in its four themes: green, burnt orange, white and amber" width="100%"></a>
+  <a href="https://random21m.github.io/blindsig/"><img src="assets/hero.png" alt="blindsig in its themes" width="100%"></a>
 </p>
 
 ## What is it?
@@ -84,7 +84,7 @@
   <tr>
     <td align="center"><img src="assets/screens/lock.png" width="250" alt="PIN lock screen"><br><sub><b>PIN lock</b>: asked when the app opens</sub></td>
     <td align="center"><img src="assets/screens/pin-settings.png" width="250" alt="PIN lock settings"><br><sub><b>PIN settings</b>: when to ask again, change or turn off</sub></td>
-    <td align="center"><img src="assets/screens/appearance.png" width="250" alt="Appearance settings"><br><sub><b>Appearance</b>: five themes, sound, vibration and motion</sub></td>
+    <td align="center"><img src="assets/screens/appearance.png" width="250" alt="Appearance settings"><br><sub><b>Appearance</b>: six themes, sound, vibration and motion</sub></td>
   </tr>
   <tr>
     <td align="center"><img src="assets/screens/note.png" width="250" alt="A private note on a transaction"><br><sub><b>Notes</b>: a private note on any transaction</sub></td>
@@ -118,16 +118,20 @@
   </tr>
 </table>
 
-### Five themes
+### Six themes
 
-Green, white, amber, burnt orange and gray, all on the same soft charcoal background. Change it under Settings → Appearance.
+Default green, Bitcoin orange, Nuts, Sky, Zap and gray, all on the same soft charcoal background. Change it under Settings → Appearance.
 
 <table>
   <tr>
-    <td align="center"><img src="assets/screens/home-green.png" width="190" alt="Green theme"><br><sub>Green</sub></td>
-    <td align="center"><img src="assets/screens/home-white.png" width="190" alt="White theme"><br><sub>White</sub></td>
-    <td align="center"><img src="assets/screens/home-amber.png" width="190" alt="Amber theme"><br><sub>Amber</sub></td>
-    <td align="center"><img src="assets/screens/home-orange.png" width="190" alt="Burnt orange theme"><br><sub>Burnt orange</sub></td>
+    <td align="center"><img src="assets/screens/home-green.png" width="190" alt="Default theme"><br><sub>Default</sub></td>
+    <td align="center"><img src="assets/screens/home-bitcoin.png" width="190" alt="Bitcoin theme"><br><sub>Bitcoin</sub></td>
+    <td align="center"><img src="assets/screens/home-nuts.png" width="190" alt="Nuts theme"><br><sub>Nuts</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="assets/screens/home-sky.png" width="190" alt="Sky theme"><br><sub>Sky</sub></td>
+    <td align="center"><img src="assets/screens/home-zap.png" width="190" alt="Zap theme"><br><sub>Zap</sub></td>
+    <td align="center"><img src="assets/screens/home-gray.png" width="190" alt="Gray theme"><br><sub>Gray</sub></td>
   </tr>
 </table>
 
@@ -200,7 +204,7 @@ Green, white, amber, burnt orange and gray, all on the same soft charcoal backgr
 - Tip jar card: your Lightning address as a big QR code on a printable card, for a counter, a stream or a market stall
 - Gift cards: turn sats into a card with a message and a QR code to share, save or print. Whoever scans it can claim the gift, even without a wallet yet, and you can take it back if nobody does
 - Tap the bitcoin price at the top for a live chart (hour, day, week, month, year or all time); drag along it to read any point
-- Five themes: green, white, amber, burnt orange and gray
+- Six themes: default green, Bitcoin, Nuts, Sky, Zap and gray
 - Reset settings: put every setting back to its default in one tap. It lists what you changed first (old value → default), and leaves your seed, ecash, mints, contacts, history and PIN lock alone
 - Coin sounds, confetti and a drawn checkmark when payments complete, a shake when something's off (each can be turned off). Sound and vibration only when money arrives or leaves. On iPhone, sounds can play even with the phone on silent
 - Works offline once installed
