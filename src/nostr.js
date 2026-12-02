@@ -439,7 +439,7 @@ export async function npcInfo() {
 }
 export async function npcSetMint(url) {
   const j = await npcFetch('/api/v2/user/mint', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mint_url: url }) });
-  S.npc.mint = normUrl(j.data.user.mintUrl || url); save();
+  void j; S.npc.mint = normUrl(url); save(); // the mint is the one we asked for, never what the server says it is
 }
 let npcBusy = false;
 export async function npcSync() {

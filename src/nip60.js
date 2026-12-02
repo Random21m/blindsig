@@ -196,8 +196,16 @@ async function doSync(gen) {
               const g = await w.groupProofsByState(normalizeProofAmounts(foreign));
               if (g.pending.length) { report.skipped.push(key); return; } // in flight elsewhere: wait
               if (g.unspent.length) {
-                addProofs(url, g.unspent, unit);
-                const amt = sum(g.unspent); report.added += unit === 'sat' ? amt : 0;
+                // the mint's state check looks at the secret only: swap the ecash for our own first, which
+                // makes the mint check its signature and amount (and no other app can spend it from under us)
+                let taken;
+                try {
+                  const note = C.outputNote(url, unit);
+                  taken = await note.run((cb) => w.receive(C.getEncodedToken({ mint: url, proofs: g.unspent, unit }), { onCountersReserved: cb }));
+                  note.done();
+                } catch (e) { console.warn('nip60 foreign ecash refused', e); report.skipped.push(key); return; }
+                addProofs(url, taken, unit);
+                const amt = sum(taken); report.added += unit === 'sat' ? amt : 0;
                 C.H({ kind: 'ecash-in', amount: amt, unit, mint: url, status: 'done', memo: 'from your Nostr wallet', sync: true });
               }
             }

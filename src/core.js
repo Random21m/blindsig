@@ -7,6 +7,7 @@ import {
 import { sha256 } from '@noble/hashes/sha2.js';
 import { mnemonicToSeedSync } from '@scure/bip39';
 import { bech32 } from '@scure/base';
+import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { decode as decodeBolt11 } from 'light-bolt11-decoder';
 import { bytesToHex, hexToBytes, randomBytes } from '@noble/hashes/utils.js';
 import {
@@ -569,6 +570,7 @@ export async function sendEcash(amount, { memo, lockTo, returnAfter, offline, ke
   // 0 or null: no return time
   if (returnAfter === 0 || returnAfter === null) returnAfter = undefined;
   if (offline && (lockTo || code || hash || returnAfter > 0)) throw new Error('offline send cannot use locks or expiry');
+  if (lockTo) assertLockKey(/^[0-9a-f]{64}$/i.test(lockTo) ? '02' + lockTo : lockTo); // payment requests and nutzaps hand over keys too
   if (returnAfter !== undefined && !(returnAfter > 0)) throw new Error('lock return time must be in the future');
   const htlc = code ? { code, preimage: htlcPreimage(code) } : hash ? { hash: hash.toLowerCase() } : null;
   if (htlc && !htlc.hash) htlc.hash = createHTLCHash(htlc.preimage).hash;
@@ -1030,6 +1032,10 @@ export async function lnurlInvoice(meta, sats, comment) {
   let got = null;
   try { got = decodeBolt11(r.pr).sections.find((s) => s.name === 'amount')?.value ?? null; } catch {}
   if (got == null || Number(got) !== msat) throw new Error(`${cb.host} sent an invoice for a different amount than you entered. Nothing was paid.`);
+  // LUD-06: the invoice commits to the metadata the person was shown
+  let dh = null;
+  try { dh = /** @type {any[]} */ (decodeBolt11(r.pr).sections).find((s) => s.name === 'description_hash')?.value ?? null; } catch {}
+  if (typeof meta.metadata !== 'string' || !dh || String(dh).toLowerCase() !== bytesToHex(sha256(new TextEncoder().encode(meta.metadata)))) throw new Error(`${cb.host} sent an invoice that doesn’t match what it showed you. Nothing was paid.`);
   return r.pr;
 }
 export async function quoteInvoice(inv, url = S.active, unit = S.unit, mppMsat) {
@@ -1075,8 +1081,19 @@ export async function quoteOnchain(address, amount, url = S.active, unit = S.uni
   const w = await walletFor(url, unit);
   return w.createMeltQuoteOnchain(address, amount);
 }
+// The mint names the amount it will take. For a BOLT11 invoice it must not be more than the invoice asks for
+// (a smaller share is fine: multi-path payments cover part of it), or a mint could overcharge unseen.
+export function checkQuoteAmount(q, method, unit) {
+  if (method !== 'bolt11' || (unit !== 'sat' && unit !== 'msat')) return;
+  let msat = null;
+  try { const v = decodeBolt11(String(q.request || '')).sections.find((x) => x.name === 'amount')?.value; msat = v == null ? null : Number(v); } catch {}
+  if (msat == null) return; // no readable amount: the invoice check in the send screen already refused amountless ones
+  const max = unit === 'sat' ? Math.ceil(msat / 1000) : msat;
+  if (q.amount.toNumber() > max) throw new Error('The mint asked for more than the invoice amount. Nothing was paid.');
+}
 export async function payInvoice(q, memo, url = S.active, unit = S.unit, method = 'bolt11', feeIndex) {
   const amount = q.amount.toNumber();
+  checkQuoteAmount(q, method, unit);
   let reserve;
   if (method === 'onchain') {
     const opt = (q.fee_options || []).find((f) => f.fee_index === feeIndex) || q.fee_options?.[0];
@@ -1274,11 +1291,16 @@ export function parsePubkey(s) {
     const { prefix, words } = bech32.decode(s.toLowerCase(), 200);
     const bytes = bech32.fromWords(words);
     if (prefix !== 'npub' || bytes.length !== 32) throw new Error('not a valid public key or npub');
-    return '02' + bytesToHex(bytes);
+    return assertLockKey('02' + bytesToHex(bytes));
   }
-  if (/^(02|03)[0-9a-f]{64}$/i.test(s)) return s.toLowerCase();
-  if (/^[0-9a-f]{64}$/i.test(s)) return '02' + s.toLowerCase();
+  if (/^(02|03)[0-9a-f]{64}$/i.test(s)) return assertLockKey(s.toLowerCase());
+  if (/^[0-9a-f]{64}$/i.test(s)) return assertLockKey('02' + s.toLowerCase());
   throw new Error('not a valid public key or npub');
+}
+// a lock key must be a real point on the curve: ecash locked to anything else can never be spent or taken back
+export function assertLockKey(k) {
+  try { secp256k1.Point.fromHex(k); } catch { throw new Error('not a valid public key or npub'); }
+  return k;
 }
 // our own key for getting locked sends back: kept apart from the keys we hand out for receiving
 export function refundKey() {

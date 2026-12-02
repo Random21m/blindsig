@@ -333,6 +333,7 @@ async function flush() {
       if (diskRev() > rev) { wiped = true; queued = false; try { conflictHandler?.(); } catch {} return; }
       try {
         rev += 1;
+        markRev(rev); // claimed right after the check, before anything is awaited, so a second tab sees it
         S.rev = rev;
         const json = JSON.stringify(S);
         let out = json;

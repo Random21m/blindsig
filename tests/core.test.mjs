@@ -255,7 +255,7 @@ test('htlc codes and pubkeys', () => {
 });
 
 /* ---- locked sends: a lost answer is recovered by replaying the saved swap ---- */
-const savedSwap = (id = 'sw1') => ({ id, mint: MINT, unit: 'sat', amount: 2, ts: Date.now(), meta: { memo: 'hi', lockTo: '02' + 'cd'.repeat(32) },
+const savedSwap = (id = 'sw1') => ({ id, mint: MINT, unit: 'sat', amount: 2, ts: Date.now(), meta: { memo: 'hi', lockTo: '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798' },
   preview: { amount: '2', fees: '0', keysetId: KS, inputs: [{ ...proof('in1', 4), amount: '4' }] } });
 const swapWallet = ({ answer, unspent = true }) => ({
   calls: 0,
@@ -374,8 +374,8 @@ test('sendEcash: if the swap returns less than asked, nothing is recorded and th
 test('sendEcash: refuses impossible requests before talking to the mint', async () => {
   reset(); S.mints = [{ url: MINT, units: ['sat'], info: { nuts: [] } }]; S.active = MINT;
   await assert.rejects(C.sendEcash(0), /invalid amount/);
-  await assert.rejects(C.sendEcash(2, { offline: true, lockTo: '02' + 'cd'.repeat(32) }), /offline send cannot/);
-  await assert.rejects(C.sendEcash(2, { code: 'ABCD', lockTo: '02' + 'cd'.repeat(32) }), /not both|support locking/);
+  await assert.rejects(C.sendEcash(2, { offline: true, lockTo: '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798' }), /offline send cannot/);
+  await assert.rejects(C.sendEcash(2, { code: 'ABCD', lockTo: '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798' }), /not both|support locking/);
   await assert.rejects(C.sendEcash(2, { hash: 'ab'.repeat(32) }), /support locking|Pick when/);
 });
 
