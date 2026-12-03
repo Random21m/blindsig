@@ -12,7 +12,7 @@ process.chdir(import.meta.dirname);
 const OUT = 'docs';
 const STAGE = '.docs-build'; // everything is built here and only swapped into docs/ once it's complete
 const OLD = '.docs-old';
-const KEEP_FILES = ['blindsig-tour.mp4', 'youtube-thumbnail.png']; // large media, not rebuilt here
+const KEEP_FILES = []; // large media, not rebuilt here
 const ICONS = ['icon-192.png', 'icon-512.png', 'maskable-512.png', 'apple-touch-icon.png'];
 const SVG = 'public/icons/icon.svg';
 const BG_RECT = '<rect width="512" height="512" rx="96" fill="#161512"/>';
