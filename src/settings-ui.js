@@ -16,7 +16,7 @@ import * as N from './nostr.js';
 import * as I18N from './i18n.js';
 
 // the developer's Lightning address, for tips (Settings → About)
-export const TIP_ADDR = 'random21m@breez.cash';
+export const TIP_ADDR = 'keywest@strike.me';
 
 // names and values for the "Reset settings" list, using the words each setting has on its own screen
 export const SETTING_NAMES = {

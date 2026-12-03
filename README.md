@@ -245,7 +245,7 @@ blindsig is free and open source. If it's useful to you, a tip over Lightning he
 <p align="center"><img src="assets/support.png" width="560" alt="Lightning tip QR code for blindsig"></p>
 
 ```
-random21m@breez.cash
+keywest@strike.me
 ```
 
 You can also support blindsig by picking up a **[BitBox02 hardware wallet](https://shop.bitbox.swiss/?ref=bnlrxbhz)** *(referral link)* — Swiss-made, open-source Bitcoin hardware security.
