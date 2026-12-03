@@ -50,18 +50,6 @@
 > [!WARNING]
 > Mints hold the bitcoin behind your ecash, so they are custodians. Use small amounts and mints you trust, and keep your seed phrase offline.
 
-## Demo
-
-### 🎬 Full Walkthrough Video (16m 35s · 12 Chapters)
-
-<p align="center">
-  <a href="https://youtu.be/KwZfs6zmnIw">
-    <img src="https://img.youtube.com/vi/KwZfs6zmnIw/maxresdefault.jpg" alt="Watch the blindsig Full 12-Chapter Walkthrough on YouTube" width="85%">
-  </a>
-</p>
-
-> **[▶ Watch the full walkthrough on YouTube](https://youtu.be/KwZfs6zmnIw)** — 12-chapter tour covering the home terminal & live BTC price chart, ecash / Lightning / BOLT12 / on-chain / NFC flows, programmable ecash & Time Vaults, gift cards / bill splits / tip jars, multi-mint & Mint Auditor, Nostr (Nutzaps, NWC, NIP-60), PIN lock / biometrics / Decoy PIN, encrypted backups & accounting, and all 6 themes in 14 languages.
-
 ## Screenshots
 
 <table>
