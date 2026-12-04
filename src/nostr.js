@@ -64,7 +64,40 @@ export const relays = () => { const rs = (N.relays || []).filter(isRelayUrl); re
 /* ---------------- keys + signers ---------------- */
 export const seedSk = () => C.seedNostrSk();
 export const seedPk = () => { const sk = seedSk(); return sk ? getPublicKey(sk) : ''; };
-export const nprofile = () => nip19.nprofileEncode({ pubkey: seedPk(), relays: relays().slice(0, 3) });
+export const nprofile = (pubkey = seedPk()) => nip19.nprofileEncode({ pubkey, relays: relays().slice(0, 3) });
+// Payment requests (NUT-18) each get their own Nostr key, so a payer, or anyone who sees two of your
+// requests, can't tie them to your Nostr identity or to each other. The keys are derived from the seed
+// by number (no extra secret to save or back up). The inbox listens on the last REQ_KEYS of them and
+// REQ_AHEAD past the newest, like an HD wallet's gap limit: after a restore from the seed words alone
+// (keyNext back at 0), or on a second device, a payment to an earlier request is still seen, and the
+// counter moves past it so new requests don't reuse that key.
+export const REQ_KEYS = 200, REQ_AHEAD = 20;
+const REQ_CHUNK = 100; // keys per relay subscription
+const reqKeys = new Map();
+export function requestKey(i) {
+  const seed = seedSk();
+  if (!seed || !Number.isSafeInteger(i) || i < 0) return null;
+  const tag = bytesToHex(sha256(seed)).slice(0, 16) + ':' + i;
+  if (reqKeys.has(tag)) return reqKeys.get(tag);
+  for (let n = 0; n < 4; n++) {
+    const sk = sha256(new Uint8Array([...seed, ...new TextEncoder().encode(`blindsig/nut18-key/${i}/${n}`)]));
+    try { const k = { sk, pk: getPublicKey(sk) }; reqKeys.set(tag, k); return k; } catch {} // (out of range: astronomically rare)
+  }
+  return null;
+}
+const keyNext = () => (Number.isSafeInteger(S.pr.keyNext) && S.pr.keyNext > 0 ? S.pr.keyNext : 0);
+// pubkey -> { sk, i } (i: the request key's number; -1 for the main key)
+function inboxKeys() {
+  const keys = new Map();
+  const sk = seedSk(); if (!sk) return keys;
+  keys.set(getPublicKey(sk), { sk, i: -1 });
+  const next = keyNext();
+  const add = (i) => { const k = requestKey(i); if (k) keys.set(k.pk, { sk: k.sk, i }); };
+  for (let i = Math.max(0, next - REQ_KEYS); i < next + REQ_AHEAD; i++) add(i);
+  // a saved request outside that range (it can't be, with at most 50 saved, but a backup could hold one)
+  for (const r of S.pr.requests || []) if (Number.isSafeInteger(r.keyIndex) && r.keyIndex >= 0 && r.keyIndex < next) add(r.keyIndex);
+  return keys;
+}
 
 let signerCache = null, signerPromise = null, activeClose = null, signerEpoch = 0;
 function resetSignerCache() {
@@ -202,11 +235,12 @@ export async function publish(ev, extra = []) {
 }
 
 /* ---------------- inbox: NIP-17 gift wraps + NIP-04 DMs ---------------- */
+/** @type {{ close: () => void }[] | null} */
 let inboxSub = null;
 export function startInbox() {
   stopInbox();
-  const sk = seedSk(); if (!sk) return;
-  const pk = getPublicKey(sk);
+  const keys = inboxKeys(); if (!keys.size) return;
+  let restarting = false;
   if (!N.lastDM) { N.lastDM = now(); save(); }
   const seen = new Set(N.seenDM.map((e) => e.id));
   const mark = (ev) => {
@@ -214,23 +248,33 @@ export function startInbox() {
     const cutoff = now() - 10 * 86400; N.seenDM = N.seenDM.filter((e) => e.t > cutoff).slice(-500);
     N.lastDM = Math.max(N.lastDM, Math.min(now(), ev.created_at)); save();
   };
-  inboxSub = pool.subscribeMany(relays(), { kinds: [1059, 4], '#p': [pk], since: N.lastDM - 2 * 86400 }, {
-    onevent: (ev) => {
+  const onevent = (ev) => {
       if (seen.has(ev.id)) return;
       // too many unanswered incoming rows already (anyone can send unauthenticated DMs): leave this one for
       // later, unmarked, so it is picked up again once the rows are cleared, instead of being lost
       if (S.history.filter((x) => x.kind === 'ecash-in' && x.status === 'pending').length >= 100) return;
+      // decrypt with the key it was sent to: the main one, or one payment request's own key
+      const key = keys.get((ev.tags.find((t) => t[0] === 'p') || [])[1]);
+      if (!key) return;
       mark(ev);
       let content = '';
       try {
-        if (ev.kind === 1059) content = nip17.unwrapEvent(ev, sk).content;
-        else content = nip04.decrypt(sk, ev.pubkey, ev.content);
+        if (ev.kind === 1059) content = nip17.unwrapEvent(ev, key.sk).content;
+        else content = nip04.decrypt(key.sk, ev.pubkey, ev.content);
       } catch { return; }
+      // a payment to a request key we haven't handed out on this device (made before a restore, or on
+      // another device): move the counter past it, and listen further ahead
+      if (key.i >= keyNext() && !restarting) { S.pr.keyNext = key.i + 1; save(); restarting = true; setTimeout(() => { if (S.pr.enabled) startInbox(); }, 0); }
       handleMessage(content).catch((e) => console.warn('inbox', e));
-    },
-  });
+  };
+  // the main key and the request keys, a hundred per subscription
+  const pks = [...keys.keys()];
+  inboxSub = [];
+  for (let j = 0; j < pks.length; j += REQ_CHUNK) {
+    inboxSub.push(pool.subscribeMany(relays(), { kinds: [1059, 4], '#p': pks.slice(j, j + REQ_CHUNK), since: N.lastDM - 2 * 86400 }, { onevent }));
+  }
 }
-export function stopInbox() { try { inboxSub?.close(); } catch {} inboxSub = null; }
+export function stopInbox() { for (const s of inboxSub || []) { try { s.close(); } catch {} } inboxSub = null; }
 
 async function handleMessage(msg) {
   let payload = null;
@@ -294,14 +338,19 @@ async function incoming(token, req, payload) {
 export function createRequest({ amount, unit = S.unit, memo, mint, lock } = {}) {
   const id = bytesToHex(crypto.getRandomValues(new Uint8Array(8)));
   let nut10;
-  if (lock) { const k = C.currentP2pk() || C.newP2pkKey(); nut10 = { kind: 'P2PK', data: k.pub, tags: [] }; }
-  const transport = [{ type: PaymentRequestTransportType.NOSTR, target: nprofile(), tags: [['n', '17']] }];
+  // a fresh lock key per request too: a shared one would tie your locked requests together
+  if (lock) { const k = C.newP2pkKey(); k.used = true; k.request = true; nut10 = { kind: 'P2PK', data: k.pub, tags: [] }; }
+  const keyIndex = keyNext();
+  const rk = requestKey(keyIndex);
+  if (!rk) throw new Error('wallet has no seed yet');
+  const transport = [{ type: PaymentRequestTransportType.NOSTR, target: nprofile(rk.pk), tags: [['n', '17']] }];
   const pr = new PaymentRequest(transport, id, amount || undefined, unit, mint ? [mint] : undefined, memo || undefined, false, nut10);
   const encoded = pr.toEncodedRequest();
-  S.pr.requests.unshift({ id, encoded, amount: amount || 0, unit, memo: memo || '', mint: mint || '', lock: !!lock, ts: Date.now(), payments: [] });
-  S.pr.requests = S.pr.requests.slice(0, 50);
+  S.pr.keyNext = keyIndex + 1;
+  S.pr.requests.unshift({ id, encoded, amount: amount || 0, unit, memo: memo || '', mint: mint || '', lock: !!lock, ts: Date.now(), payments: [], keyIndex });
+  S.pr.requests = S.pr.requests.slice(0, REQ_KEYS);
   save();
-  if (S.pr.enabled && !inboxSub) startInbox();
+  if (S.pr.enabled) startInbox(); // (re)subscribe, now including this request's key
   return S.pr.requests[0];
 }
 export const isRequest = (s) => /^creq[ab]/i.test(s.trim());

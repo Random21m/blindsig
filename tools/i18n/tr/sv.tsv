@@ -1157,3 +1157,25 @@
 1156	Grå
 1157	Backsteg
 1158	Det gick inte att radera plånboken. Stäng andra flikar och försök igen.
+1159	Hälsa
+1160	MintRadar följer inte denna mint än.
+1161	MintRadar är inte tillgänglig: {0}
+1162	Online
+1163	Långsam eller delvis trasig
+1164	Offline
+1165	Nedlagd
+1166	MintRadar når inte denna mint just nu.
+1167	MintRadar listar denna mint som nedlagd.
+1168	Online bara {0} % av de senaste 30 dagarna.
+1169	Bara {0} % av veckans testswappar lyckades.
+1170	Ger inte ut ny ecash just nu.
+1171	Betalar inte ut just nu.
+1172	Kör föråldrad mint-programvara.
+1173	Testmint: dess ecash backas inte av riktiga bitcoin.
+1174	✓ Inga problem sedda.
+1175	Drifttid, 30 dagar
+1176	Drifttid, 7 dagar
+1177	Tillförlitlighetspoäng
+1178	Testswappar, 7 dagar
+1179	Mint-hälsa
+1180	Visar drifttid och problem från MintRadar, en oberoende mint-övervakare, i mint-detaljerna.

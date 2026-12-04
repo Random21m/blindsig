@@ -496,3 +496,160 @@ test('parsePubkey and importNsec reject wrong-length bech32 payloads', async () 
   assert.throws(() => C.parsePubkey(shortNpub), /not a valid public key/);
   assert.throws(() => C.importNsec(shortNsec), /not an nsec/);
 });
+
+// Amethyst (kotlinx-serialization) writes v4 tokens with indefinite-length CBOR maps and arrays.
+// cashu-ts before 4.14.1 failed on them with "Unsupported length: 31".
+test('parseToken opens a cashuB token written with indefinite-length CBOR', () => {
+  const head = (major, n) => n < 24 ? [(major << 5) | n] : n < 256 ? [(major << 5) | 24, n] : [(major << 5) | 25, n >> 8, n & 255];
+  const enc = (v) => {
+    if (typeof v === 'number') return head(0, v);
+    if (typeof v === 'string') { const b = [...new TextEncoder().encode(v)]; return [...head(3, b.length), ...b]; }
+    if (v instanceof Uint8Array) return [...head(2, v.length), ...v];
+    if (Array.isArray(v)) return [0x9f, ...v.flatMap(enc), 0xff];
+    return [0xbf, ...Object.entries(v).flatMap(([k, x]) => [...enc(k), ...enc(x)]), 0xff];
+  };
+  const hex = (h) => Uint8Array.from(h.match(/../g), (x) => parseInt(x, 16));
+  const bytes = Uint8Array.from(enc({ m: MINT, u: 'sat', t: [{ i: hex(KS), p: [{ a: 8, s: 'amethyst-secret', c: hex('02' + 'ab'.repeat(32)) }] }] }));
+  const b64 = Buffer.from(bytes).toString('base64url');
+  const t = C.parseToken('cashuB' + b64);
+  assert.equal(t.mint, MINT);
+  assert.equal(t.amount, 8);
+  assert.equal(t.unit, 'sat');
+});
+
+test('binaryTokenToString rewraps an NFC binary token as the same cashuB token', async () => {
+  const { getEncodedTokenBinary } = await import('@cashu/cashu-ts');
+  const tok = { mint: MINT, unit: 'sat', memo: 'nfc', proofs: [proof('s1', 4), proof('s2', 2)] };
+  const str = C.binaryTokenToString(getEncodedTokenBinary(tok));
+  assert.match(str, /^cashuB[A-Za-z0-9_-]+$/);
+  assert.equal(str, getEncodedToken(tok));
+  const t = C.parseToken(str);
+  assert.equal(t.amount, 6); assert.equal(t.mint, MINT); assert.equal(t.memo, 'nfc');
+  assert.throws(() => C.binaryTokenToString(new TextEncoder().encode('crawA{}')), /not a binary token/);
+  assert.throws(() => C.binaryTokenToString(new Uint8Array([99, 114, 97, 119, 66])), /not a binary token/);
+});
+
+/* ---- NUT-20: Lightning receive quotes are locked when the mint supports it ---- */
+const quoteWallet = (nut20) => {
+  const w = {
+    calls: [],
+    getMintInfo: () => ({ isSupported: (n) => ({ supported: n === 20 && nut20 }) }),
+    async createLockedMintQuote(amount, pubkey) { w.calls.push(['locked', amount, pubkey]); return { quote: 'q1', request: 'lnbc1', expiry: 9e9, pubkey }; },
+    async createMintQuoteBolt11(amount) { w.calls.push(['open', amount]); return { quote: 'q1', request: 'lnbc1', expiry: 9e9 }; },
+    async checkMintQuoteBolt11() { const l = w.calls.find((c) => c[0] === 'locked'); return { quote: 'q1', state: 'PAID', ...(l ? { pubkey: l[2] } : {}) }; },
+    async mintProofsBolt11(amount, q, cfg) { w.calls.push(['mint', amount, cfg.privkey || null]); return [proof('m1', amount)]; },
+  };
+  return w;
+};
+test('createInvoice locks the quote to a saved key when the mint supports NUT-20, and minting signs with it', async () => {
+  const w = quoteWallet(true);
+  await withWallet(w, async () => {
+    reset(); S.mints = [{ url: MINT, units: ['sat'], info: { nuts: [] } }];
+    const { getPubKeyFromPrivKey } = await import('@cashu/cashu-ts');
+    const h = await C.createInvoice(8, MINT, 'sat');
+    const [kind, amt, pub] = w.calls[0];
+    assert.equal(kind, 'locked'); assert.equal(amt, 8);
+    assert.match(h.privkey, /^[0-9a-f]{64}$/);
+    assert.equal(Buffer.from(getPubKeyFromPrivKey(Buffer.from(h.privkey, 'hex'))).toString('hex'), pub);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(onDisk().history[0].privkey, h.privkey, 'the key is saved with the quote');
+    assert.equal(await C.checkInvoice(h), 'done');
+    const mint = w.calls.find((c) => c[0] === 'mint');
+    assert.ok(mint[2].includes(h.privkey));
+    assert.deepEqual(St.getProofs(MINT, 'sat').map((p) => p.secret), ['m1']);
+  })();
+});
+test('createInvoice falls back to an unlocked quote when the mint has no NUT-20', async () => {
+  const w = quoteWallet(false);
+  await withWallet(w, async () => {
+    reset(); S.mints = [{ url: MINT, units: ['sat'], info: { nuts: [] } }];
+    const h = await C.createInvoice(8, MINT, 'sat');
+    assert.equal(w.calls[0][0], 'open'); assert.equal(h.privkey, undefined);
+    assert.equal(await C.checkInvoice(h), 'done');
+  })();
+});
+
+/* ---- locked sends are built with LockBuilder + asLocked (the lock API cashu-ts v5 keeps) ---- */
+const lockWallet = () => {
+  const w = { locks: [] };
+  w.ops = { send: () => { const chain = {
+    asLocked: (l) => { w.locks.push(l.toOptions ? l.toOptions() : l); return chain; },
+    asP2PK: () => { throw new Error('asP2PK is removed in cashu-ts v5'); },
+    includeFees: () => chain, onCountersReserved: () => chain,
+    prepare: async () => { throw new Error('stop here'); },
+  }; return chain; } };
+  return w;
+};
+test('sendEcash builds person, hidden-key and code locks the same way as before', async () => {
+  const w = lockWallet();
+  await withWallet(w, async () => {
+    reset(); S.mints = [{ url: MINT, units: ['sat'], info: { nuts: ['11', '14'] } }]; S.active = MINT; S.unit = 'sat';
+    St.setProofs(MINT, [proof('in1', 8)], 'sat');
+    const to = '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798';
+    await assert.rejects(C.sendEcash(2, { lockTo: to }), /stop here/);
+    await assert.rejects(C.sendEcash(2, { lockTo: to.slice(2), returnAfter: 3600e3, blind: true }), /stop here/);
+    await assert.rejects(C.sendEcash(2, { code: 'abcdefghjkmnpqrstuvw', returnAfter: 3600e3 }), /stop here/);
+    const [plain, blind, code] = w.locks;
+    assert.deepEqual(plain, { pubkey: to });
+    assert.equal(blind.pubkey, to); assert.equal(blind.blindKeys, true);
+    assert.ok(Math.abs(blind.locktime - (Date.now() / 1000 + 3600)) < 5);
+    assert.deepEqual(blind.refundKeys, [C.refundKey().pub]);
+    assert.deepEqual(code.pubkey, []); assert.match(code.hashlock, /^[0-9a-f]{64}$/);
+    assert.deepEqual(code.refundKeys, [C.refundKey().pub]);
+    assert.deepEqual(St.getProofs(MINT, 'sat').map((p) => p.secret), ['in1'], 'nothing left the wallet');
+  })();
+});
+
+/* ---- mint health from MintRadar ---- */
+test('parseMintRadar: reads the wallet API answer, type-checks it and flags problems', () => {
+  assert.equal(C.parseMintRadar(null), null);
+  assert.equal(C.parseMintRadar({ mint: { status: 'online' } }), null, 'no url: the whole answer is dropped');
+  const ok = C.parseMintRadar({ mint: { url: MINT, status: 'online', score: 91.26, uptime7dPct: 100, uptime30dPct: 99.8, audit: { swaps7d: 40, attributedFailures: 1 } } });
+  assert.deepEqual(ok.warn, []); assert.equal(ok.okRate, 98); assert.equal(ok.score, 91.3);
+  assert.equal(ok.page, 'https://mintradar.org/mint/' + encodeURIComponent(MINT));
+  const bad = C.parseMintRadar({ mint: { url: MINT, status: 'degraded', uptime30dPct: 80, audit: { swaps7d: 20, attributedFailures: 10 }, mintDisabled: true, meltDisabled: true, outdated: true, isTest: true } });
+  assert.deepEqual(bad.warn, ['degraded', 'uptime', 'swaps', 'mintDisabled', 'meltDisabled', 'outdated', 'test']);
+  assert.deepEqual(C.parseMintRadar({ mint: { url: MINT, status: 'offline' } }).warn, ['offline']);
+  const odd = C.parseMintRadar({ mint: { url: MINT, status: '<img>', score: 'x', uptime30dPct: 400, audit: { swaps7d: 3, attributedFailures: 9 }, mintDisabled: 'yes' } });
+  assert.equal(odd.status, 'offline'); assert.equal(odd.score, null); assert.equal(odd.uptime30d, null);
+  assert.equal(odd.okRate, 0); assert.equal(odd.mintDisabled, false);
+  assert.deepEqual(odd.warn, ['offline'], 'fewer than 10 swaps are not judged');
+  assert.deepEqual(C.parseMintRadar({ mint: { url: MINT, status: 'archived', uptime30dPct: 1 } }).warn, ['archived']);
+});
+test('mintHealth: asks only the wallet API for this mint, and a 404 means not tracked', async () => {
+  const orig = globalThis.fetch; const asked = [];
+  try {
+    globalThis.fetch = async (u, o) => { asked.push([u, o.credentials]); return { status: 404, ok: false, json: async () => ({}) }; };
+    assert.equal(await C.mintHealth(MINT), null);
+    assert.deepEqual(asked, [['https://mintradar.org/api/v1/wallets/mints/' + encodeURIComponent(MINT), 'omit']]);
+    globalThis.fetch = async () => ({ status: 200, ok: true, json: async () => ({ mint: { url: MINT, status: 'online' } }) });
+    assert.equal((await C.mintHealth(MINT)).status, 'online');
+    globalThis.fetch = async () => ({ status: 503, ok: false, json: async () => ({}) });
+    await assert.rejects(C.mintHealth(MINT), /MintRadar error 503/);
+  } finally { globalThis.fetch = orig; }
+});
+
+test('createInvoice: a mint that says NUT-20 but refuses the lock still gets an ordinary invoice', async () => {
+  const w = quoteWallet(true);
+  w.createLockedMintQuote = async () => { throw new Error('Mint returned unlocked mint quote'); };
+  await withWallet(w, async () => {
+    reset(); S.mints = [{ url: MINT, units: ['sat'], info: { nuts: [] } }];
+    const warn = console.warn; console.warn = () => {};
+    const h = await C.createInvoice(8, MINT, 'sat');
+    console.warn = warn;
+    assert.equal(w.calls[0][0], 'open'); assert.equal(h.privkey, undefined); assert.equal(h.quote, 'q1');
+  })();
+});
+test('checkInvoice: a locked quote is signed even when the status answer leaves the lock key out', async () => {
+  const w = quoteWallet(true);
+  w.checkMintQuoteBolt11 = async () => ({ quote: 'q1', state: 'PAID' }); // no pubkey echoed
+  let seen = null;
+  w.mintProofsBolt11 = async (amount, q, cfg) => { seen = [q.pubkey, cfg.privkey]; return [proof('m2', amount)]; };
+  await withWallet(w, async () => {
+    reset(); S.mints = [{ url: MINT, units: ['sat'], info: { nuts: [] } }];
+    const h = await C.createInvoice(8, MINT, 'sat');
+    assert.equal(await C.checkInvoice(h), 'done');
+    assert.equal(seen[0], w.calls[0][2], 'the quote carries our lock key');
+    assert.ok(seen[1].includes(h.privkey));
+  })();
+});

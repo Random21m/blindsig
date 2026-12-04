@@ -1157,3 +1157,25 @@
 1156	Gris
 1157	Borrar
 1158	No se pudo borrar la cartera. Cierra las otras pestañas e inténtalo de nuevo.
+1159	Estado de salud
+1160	MintRadar aún no sigue este mint.
+1161	MintRadar no disponible: {0}
+1162	En línea
+1163	Lento o con fallos parciales
+1164	Sin conexión
+1165	Cerrado
+1166	MintRadar no puede contactar con este mint ahora.
+1167	MintRadar indica que este mint ha cerrado.
+1168	En línea solo el {0}% de los últimos 30 días.
+1169	Solo el {0}% de los swaps de prueba de esta semana funcionó.
+1170	No emite ecash nuevo ahora mismo.
+1171	No realiza pagos ahora mismo.
+1172	Usa software de mint desactualizado.
+1173	Mint de prueba: su ecash no está respaldado por bitcoin real.
+1174	✓ No se ven problemas.
+1175	Disponibilidad, 30 días
+1176	Disponibilidad, 7 días
+1177	Puntuación de fiabilidad
+1178	Swaps de prueba, 7 días
+1179	Salud del mint
+1180	Muestra la disponibilidad y los problemas de MintRadar, un monitor independiente de mints, en los detalles del mint.

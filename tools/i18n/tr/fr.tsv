@@ -1157,3 +1157,25 @@
 1156	Gris
 1157	Effacer
 1158	Impossible d’effacer le portefeuille. Ferme les autres onglets et réessaie.
+1159	Santé
+1160	MintRadar ne suit pas encore cette mint.
+1161	MintRadar indisponible : {0}
+1162	En ligne
+1163	Lente ou partiellement en panne
+1164	Hors ligne
+1165	Fermée
+1166	MintRadar ne parvient pas à joindre cette mint pour l’instant.
+1167	MintRadar indique que cette mint a fermé.
+1168	En ligne seulement {0} % des 30 derniers jours.
+1169	Seulement {0} % des swaps de test de cette semaine ont réussi.
+1170	N’émet pas de nouvel ecash pour l’instant.
+1171	N’effectue pas de paiements pour l’instant.
+1172	Utilise un logiciel de mint obsolète.
+1173	Mint de test : son ecash n’est pas adossé à de vrais bitcoins.
+1174	✓ Aucun problème constaté.
+1175	Disponibilité, 30 jours
+1176	Disponibilité, 7 jours
+1177	Score de fiabilité
+1178	Swaps de test, 7 jours
+1179	Santé de la mint
+1180	Affiche la disponibilité et les problèmes relevés par MintRadar, un moniteur de mints indépendant, dans les détails de la mint.

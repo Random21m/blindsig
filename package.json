@@ -1,6 +1,6 @@
 {
   "name": "blindsig",
-  "version": "1.26.4",
+  "version": "1.27.0",
   "description": "Cypherpunk Cashu ecash wallet PWA",
   "scripts": {
     "build": "node build.mjs",
@@ -10,7 +10,7 @@
     "typecheck": "tsc -p jsconfig.json --noEmit"
   },
   "dependencies": {
-    "@cashu/cashu-ts": "^4.14.0",
+    "@cashu/cashu-ts": "^4.14.1",
     "@gandlaf21/bc-ur": "^1.1.12",
     "@noble/curves": "^2.4.0",
     "@noble/hashes": "^2.4.0",

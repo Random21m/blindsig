@@ -1157,3 +1157,25 @@
 1156	Šedá
 1157	Smazat znak
 1158	Peněženku se nepodařilo smazat. Zavři ostatní karty a zkus to znovu.
+1159	Stav
+1160	MintRadar tento mint zatím nesleduje.
+1161	MintRadar není dostupný: {0}
+1162	Online
+1163	Pomalý nebo částečně nefunkční
+1164	Offline
+1165	Ukončený
+1166	MintRadar se teď k tomuto mintu nedostane.
+1167	MintRadar vede tento mint jako ukončený.
+1168	Online jen {0} % posledních 30 dní.
+1169	Jen {0} % testovacích swapů tento týden fungovalo.
+1170	Teď nevydává nový ecash.
+1171	Teď nevyplácí.
+1172	Běží na zastaralém softwaru mintu.
+1173	Testovací mint: jeho ecash není krytý skutečnými bitcoiny.
+1174	✓ Žádné problémy.
+1175	Dostupnost, 30 dní
+1176	Dostupnost, 7 dní
+1177	Skóre spolehlivosti
+1178	Testovací swapy, 7 dní
+1179	Stav mintu
+1180	V podrobnostech mintu zobrazí dostupnost a problémy z MintRadaru, nezávislého monitoru mintů.

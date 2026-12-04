@@ -107,6 +107,7 @@ export function mintsUI(x) {
       <div class="chips">${(i.nuts || []).sort((a, b) => a - b).map((n) => `<span class="chip ro" data-notr>NUT-${esc(String(n).padStart(2, '0'))}</span>`).join('') || '<span class="dim">Unknown</span>'}</div>
       <h3>Keysets</h3>
       <ul class="ks">${(m.keysets || []).map((k) => `<li><code>${esc(k.id.slice(0, 16))}…</code><span>${esc(k.unit)}</span><span>${k.active ? 'active' : 'inactive'}</span><span>${Number(k.fee) ? esc(String(Number(k.fee))) + ' ppk' : 'no fee'}</span></li>`).join('')}</ul>
+      ${st.mintRadar ? '<h3>Health</h3><div id="hlth" class="dim">Checking…</div>' : ''}
       ${st.auditor ? '<h3>Auditor</h3><div id="aud" class="dim">Loading audit data…</div>' : ''}
       <div class="btnrow"><button class="btn" id="cu">Copy URL</button><button class="btn" id="rf">Refresh</button><button class="btn" id="rvw">Reviews</button></div>
       ${url !== S.active ? '<button class="btn primary wide" id="use">Use this mint</button>' : ''}
@@ -126,6 +127,26 @@ export function mintsUI(x) {
         const lgi = $('#lgi', b); if (lgi) lgi.onclick = () => loginSheet(url, () => mintDetails(url, back));
         const lgo = $('#lgo', b); if (lgo) lgo.onclick = withBusy(lgo, async () => { await C.logout(url); toast('Logged out'); mintDetails(url, back); });
       }).catch((e) => { const el = $('#lgn', b); if (el) el.textContent = niceErr(e); });
+      if (st.mintRadar) C.mintHealth(url).then((h) => {
+        const el = $('#hlth', b); if (!el) return;
+        if (!h) { el.textContent = 'MintRadar doesn’t track this mint yet.'; return; }
+        el.className = '';
+        const label = { online: 'Online', degraded: 'Slow or partly working', offline: 'Offline', archived: 'Shut down' }[h.status];
+        const warn = {
+          offline: 'MintRadar can’t reach this mint right now.', archived: 'MintRadar lists this mint as shut down.', degraded: 'Slow or partly working',
+          uptime: 'Online only {0}% of the last 30 days.'.replace('{0}', String(h.uptime30d)),
+          swaps: 'Only {0}% of this week’s test swaps worked.'.replace('{0}', String(h.okRate)),
+          mintDisabled: 'Not issuing new ecash right now.', meltDisabled: 'Not paying out right now.',
+          outdated: 'Runs outdated mint software.', test: 'Test mint: its ecash isn’t backed by real bitcoin.',
+        };
+        el.innerHTML = (h.warn.length ? h.warn.map((w) => `<p class="warnt small">${esc(warn[w])}</p>`).join('') : '<p class="small">✓ No problems seen.</p>')
+          + kv([['Status', esc(label)],
+            h.uptime30d != null && ['Uptime, 30 days', `<span data-notr>${esc(h.uptime30d + '%')}</span>`],
+            h.uptime7d != null && ['Uptime, 7 days', `<span data-notr>${esc(h.uptime7d + '%')}</span>`],
+            h.score != null && !h.scoreStale && ['Reliability score', `<span data-notr>${esc(String(h.score))}/100</span>`],
+            h.swaps > 0 && ['Test swaps, 7 days', `<span data-notr>${esc(h.okRate + '%')} ✓ (${esc(String(h.swaps))})</span>`]])
+          + `<a class="dim small" href="${esc(h.page)}" target="_blank" rel="noopener noreferrer">Full report at mintradar.org</a>`;
+      }).catch((e) => { const el = $('#hlth', b); if (el) el.textContent = 'MintRadar unavailable: {0}'.replace('{0}', niceErr(e)); });
       if (st.auditor) C.auditInfo(url).then((a) => {
         const el = $('#aud', b); if (!el) return;
         if (!a) { el.innerHTML = `This mint isn’t audited yet.${audUrl ? ` <a href="${esc(audUrl)}" target="_blank" rel="noopener noreferrer">${esc(host(audUrl))}</a>` : ''}`; return; }

@@ -1157,3 +1157,25 @@
 1156	Grigio
 1157	Cancella
 1158	Impossibile cancellare il portafoglio. Chiudi le altre schede e riprova.
+1159	Stato
+1160	MintRadar non segue ancora questo mint.
+1161	MintRadar non disponibile: {0}
+1162	Online
+1163	Lento o parzialmente guasto
+1164	Offline
+1165	Chiuso
+1166	MintRadar non riesce a raggiungere questo mint ora.
+1167	MintRadar indica questo mint come chiuso.
+1168	Online solo il {0}% degli ultimi 30 giorni.
+1169	Solo il {0}% degli swap di prova di questa settimana è riuscito.
+1170	Al momento non emette nuovo ecash.
+1171	Al momento non effettua pagamenti.
+1172	Usa un software del mint obsoleto.
+1173	Mint di prova: il suo ecash non è coperto da bitcoin reali.
+1174	✓ Nessun problema rilevato.
+1175	Disponibilità, 30 giorni
+1176	Disponibilità, 7 giorni
+1177	Punteggio di affidabilità
+1178	Swap di prova, 7 giorni
+1179	Stato del mint
+1180	Mostra disponibilità e problemi da MintRadar, un monitor indipendente dei mint, nei dettagli del mint.

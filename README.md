@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.26.4-72d99b?style=flat-square&labelColor=161512" alt="version 1.26.4">
+  <img src="https://img.shields.io/badge/version-1.27.0-72d99b?style=flat-square&labelColor=161512" alt="version 1.27.0">
   <img src="https://img.shields.io/badge/cashu--ts-4.14-72d99b?style=flat-square&labelColor=161512" alt="cashu-ts 4.14">
   <img src="https://img.shields.io/badge/PWA-installable-f2b763?style=flat-square&labelColor=161512" alt="installable PWA">
   <img src="https://img.shields.io/badge/languages-14-efe9dd?style=flat-square&labelColor=161512" alt="14 languages">
@@ -132,7 +132,7 @@ Default green, Bitcoin orange, Nuts, Sky, Zap and gray, all on the same soft cha
 - Backup file: the whole wallet (seed, ecash, history, notes, keys and settings) in one file locked with a password. Restoring it checks your mints so spent ecash is dropped and anything newer is picked up. Handy for moving to a new phone, or from Safari to the Home Screen app
 - Multiple mints and units (sat, usd, eur…), mint messages, nicknames, and moving funds between mints
 - A warning when one mint holds more than an amount you choose (100,000 sat by default), with a one-tap plan to spread the extra across your other mints. Turn on "Spread automatically" and it happens by itself while the app is open, skipping any move whose fee could be over 2%
-- Mint discovery and reviews over Nostr (NIP-87), auditor results, and mint-list backup (compatible with cashu.me)
+- Mint discovery and reviews over Nostr (NIP-87), auditor results, mint health from MintRadar (uptime and warnings when a mint is down, has stopped paying out or is a test mint), and mint-list backup (compatible with cashu.me)
 - Mints that require an account (NUT-21/22): log in once with the mint's login page, then each request uses a blind token so the mint can't tie your payments to your account
 - Tidy up ecash: swap many small notes for the fewest that make the same amount, for shorter tokens and lower fees later
 
@@ -163,7 +163,7 @@ Default green, Bitcoin orange, Nuts, Sky, Zap and gray, all on the same soft cha
 
 - A Nostr identity from your seed (the same key as cashu.me), or an nsec, browser extension (NIP-07) or remote signer (NIP-46)
 - Lightning address via npub.cash, with automatic claiming, live updates, optional short usernames (price shown up front), and payments locked to your key so only your wallet can claim them
-- Payment requests (NUT-18) with a description, an optional lock to your key, and delete. Delivered over Nostr or HTTP, checked in full before they're claimed, and payable from any of your mints when the request allows it. Ecash in Nostr DMs is picked up automatically
+- Payment requests (NUT-18) with a description, an optional lock to your key, and delete. Each request has its own Nostr key and lock key, so people paying you can't tie your requests to each other or to your Nostr identity. Delivered over Nostr or HTTP, checked in full before they're claimed, and payable from any of your mints when the request allows it. Ecash in Nostr DMs is picked up automatically
 - Nostr Wallet Connect (NIP-47) with a spending allowance, so other apps can use your wallet
 - Nostr wallet sync (NIP-60): keep your ecash on your relays, encrypted to your nostr key, so Nostr apps that support it share the same balance. Ecash spent or received in another app shows up here, and nutzaps can be redeemed by either
 
@@ -220,7 +220,7 @@ The translations were machine-assisted and haven't been reviewed by native speak
 
 - **No server of its own, no account.** Your seed phrase, ecash and history stay in your browser.
 - **Strict Content Security Policy.** Only the site's own code can run, and fonts are self-hosted, so opening the wallet doesn't ping Google or a CDN.
-- **You control the extras.** Price lookups, the mint auditor, Nostr and npub.cash can all be turned off. [SECURITY.md](SECURITY.md) lists every service the app talks to.
+- **You control the extras.** Price lookups, the mint auditor, MintRadar, Nostr and npub.cash can all be turned off. [SECURITY.md](SECURITY.md) lists every service the app talks to.
 - **Turn on the PIN lock.** Without it, your seed phrase and ecash are stored unencrypted in this browser and anyone with your unlocked phone can spend them. With it, they're encrypted under your PIN. A short PIN stops someone who picks up your phone. It won't hold off a determined attacker who copies the browser's data, so write the seed down and keep it offline either way.
 - **Mints are custodians.** Use small amounts and mints you trust.
 

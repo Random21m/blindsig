@@ -137,3 +137,9 @@ test('backup round trip and wrong password', async () => {
   const f = JSON.parse(file); f.iter = 10;
   await assert.rejects(St.decryptBackup(JSON.stringify(f), 'pw'), /damaged/);
 });
+test('normalize: mint health is on by default, but stays off for someone who had turned the auditor off', () => {
+  assert.equal(St.normalize({}).settings.mintRadar, true);
+  assert.equal(St.normalize({ settings: { auditor: true } }).settings.mintRadar, true);
+  assert.equal(St.normalize({ settings: { auditor: false } }).settings.mintRadar, false);
+  assert.equal(St.normalize({ settings: { auditor: false, mintRadar: true } }).settings.mintRadar, true, 'a choice made later is kept');
+});
