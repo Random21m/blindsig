@@ -1,5 +1,5 @@
 // Hardware I/O screens and helpers: Web NFC read/write and camera QR / animated UR scanner.
-import { getEncodedTokenBinary, getDecodedTokenBinary } from '@cashu/cashu-ts';
+import { getEncodedTokenBinary } from '@cashu/cashu-ts';
 import jsQR from 'jsqr';
 import { URDecoder } from '@gandlaf21/bc-ur';
 import * as FX from './fx.js';
@@ -52,7 +52,7 @@ export function ioUI(x) {
         for (const rec of ev.message.records) {
           let txt = '';
           if (rec.recordType === 'text' || rec.recordType === 'url' || rec.recordType === 'absolute-url') txt = (() => { try { return new TextDecoder(rec.encoding || 'utf-8').decode(rec.data); } catch { return new TextDecoder().decode(rec.data); } })();
-          else if (rec.recordType === 'mime') { try { txt = C.getEncodedToken(getDecodedTokenBinary(new Uint8Array(rec.data.buffer, rec.data.byteOffset, rec.data.byteLength))); } catch {} }
+          else if (rec.recordType === 'mime') { try { txt = C.binaryTokenToString(new Uint8Array(rec.data.buffer, rec.data.byteOffset, rec.data.byteLength)); } catch {} }
           const m = txt.match(/cashu[AB][A-Za-z0-9_\-=+/]+/);
           if (m) { ctrl.abort(); FX.buzz('received'); cb(m[0]); return; }
           first = first || txt.trim();

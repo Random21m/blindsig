@@ -2,11 +2,11 @@
 import {
   Wallet, getEncodedToken, getTokenMetadata, serializeProofs, deserializeProofs,
   getP2PKExpectedWitnessPubkeys, getPubKeyFromPrivKey, OutputData, Amount, setGlobalRequestOptions,
-  verifyMintSignatures, maybeDeriveP2BKPrivateKeys, serializeSwapPreview, deserializeSwapPreview, createHTLCHash, AuthManager, OIDCAuth, isMintOperationError,
+  verifyMintSignatures, maybeDeriveP2BKPrivateKeys, LockBuilder, serializeSwapPreview, deserializeSwapPreview, createHTLCHash, AuthManager, OIDCAuth, isMintOperationError,
 } from '@cashu/cashu-ts';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { mnemonicToSeedSync } from '@scure/bip39';
-import { bech32 } from '@scure/base';
+import { bech32, base64urlnopad } from '@scure/base';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { decode as decodeBolt11 } from 'light-bolt11-decoder';
 import { bytesToHex, hexToBytes, randomBytes } from '@noble/hashes/utils.js';
@@ -387,8 +387,16 @@ const okAmount = (a) => Number.isSafeInteger(a) && a > 0;
 export async function createInvoice(amount, url = S.active, unit = S.unit, memo) {
   if (!okAmount(amount)) throw new Error('invalid amount');
   const w = await walletFor(url, unit);
-  const q = await w.createMintQuoteBolt11(amount);
-  return H({ kind: 'ln-in', amount, mint: url, unit, status: 'pending', quote: q.quote, request: q.request, expiry: q.expiry, memo });
+  // NUT-20: when the mint supports it, lock the quote to a fresh key, so someone who learns the quote
+  // id (a log, a shared screen, a leaky proxy) can't mint the ecash we were paid. The key is saved
+  // with the history entry, like BOLT12 and on-chain quotes; checkInvoice signs with it.
+  let k = null, q = null;
+  try { if (w.getMintInfo().isSupported(20).supported) k = newKey(); } catch {}
+  // a mint that advertises NUT-20 but answers with an unlocked quote (or refuses the key) still gets paid:
+  // fall back to an ordinary quote rather than making Lightning receive fail there
+  if (k) { try { q = await w.createLockedMintQuote(amount, k.pub); } catch (e) { console.warn('locked mint quote refused, using an unlocked one', e); k = null; } }
+  if (!q) q = await w.createMintQuoteBolt11(amount);
+  return H({ kind: 'ln-in', amount, mint: url, unit, status: 'pending', quote: q.quote, request: q.request, expiry: q.expiry, memo, ...(k ? { privkey: k.priv } : {}) });
 }
 export const supports = (url, dir, method, unit = S.unit) => {
   const m = mintOf(url); const list = m?.info?.[dir === 'mint' ? 'mintMethods' : 'meltMethods'] || [];
@@ -437,7 +445,9 @@ export async function checkInvoice(h) {
   busy.add(h.id);
   try {
     const w = await walletFor(h.mint, h.unit);
-    const q = await w.checkMintQuoteBolt11(h.quote);
+    let q = await w.checkMintQuoteBolt11(h.quote);
+    // we locked it (NUT-20): sign even if this status answer left the lock key out, or the mint would refuse
+    if (h.privkey && !q.pubkey) q = { ...q, pubkey: bytesToHex(getPubKeyFromPrivKey(hexToBytes(h.privkey))) };
     if (q.state === 'PAID') {
       const cfg = {};
       if (q.pubkey) cfg.privkey = [...quoteKeyProvider(), ...S.p2pk.map((k) => k.priv), h.privkey].filter(Boolean);
@@ -487,6 +497,14 @@ export function parseToken(str) {
   const amount = meta.amount.toNumber();
   if (!okAmount(amount)) throw new Error('invalid token amount');
   return { str, mint, unit, amount, memo: meta.memo };
+}
+// a binary v4 token (NUT-00: "craw" "B" + CBOR, as NFC cards carry it) is the same CBOR as a cashuB
+// string, so it is rewrapped as one without decoding. Decoding happens later with the mint's keysets
+// (wallet.decodeToken), which is how short keyset ids are resolved, and what cashu-ts v5 requires.
+export function binaryTokenToString(bytes) {
+  const head = [99, 114, 97, 119, 66]; // "crawB"
+  if (!(bytes instanceof Uint8Array) || bytes.length <= head.length || head.some((b, i) => bytes[i] !== b)) throw new Error('not a binary token');
+  return 'cashuB' + base64urlnopad.encode(bytes.subarray(head.length));
 }
 // inspect P2PK locks after loading the token's mint
 export async function tokenLockInfo(t) {
@@ -602,8 +620,10 @@ export async function sendEcash(amount, { memo, lockTo, returnAfter, offline, ke
     try {
       res = await note.run((cb) => {
         if (offline) return w.ops.send(amount, inputProofs).offlineExactOnly(false).includeFees(false).run();
-        if (htlc) return lockedSwap(cb, (b) => b.asP2PK({ pubkey: [], hashlock: htlc.hash, ...(refundAt ? { locktime: Math.ceil(refundAt / 1000), refundKeys: [refundKey().pub] } : {}) }));
-        if (lockTo) return lockedSwap(cb, (b) => b.asP2PK({ pubkey: lockTo, ...(refundAt ? { locktime: Math.ceil(refundAt / 1000), refundKeys: [refundKey().pub] } : {}), ...(blind ? { blindKeys: true } : {}) }));
+        // built with LockBuilder + asLocked, the lock API cashu-ts v5 keeps (asP2PK is removed there)
+        const withRefund = (lb) => (refundAt ? lb.lockUntil(Math.ceil(refundAt / 1000)).addRefundPubkey(refundKey().pub) : lb);
+        if (htlc) return lockedSwap(cb, (b) => b.asLocked(withRefund(new LockBuilder().addHashlock(htlc.hash))));
+        if (lockTo) { const lb = withRefund(new LockBuilder().addMainPubkey(lockTo)); return lockedSwap(cb, (b) => b.asLocked(blind ? lb.blindKeys() : lb)); }
         return w.send(amount, inputProofs, { includeFees: true, onCountersReserved: cb, ...(keysetId ? { keysetId } : {}) });
       });
     } catch (e) {
@@ -1324,7 +1344,8 @@ export async function returnDue(onReturn) {
     }
   } finally { returningDue = false; }
 }
-export const currentP2pk = () => S.p2pk.find((k) => !k.used && !k.refund) || S.p2pk.find((k) => !k.refund) || null;
+// (a payment request's own lock key is never offered as your general key: sharing it would tie it to that request)
+export const currentP2pk = () => S.p2pk.find((k) => !k.used && !k.refund && !k.request) || S.p2pk.find((k) => !k.refund && !k.request) || null;
 
 /* ---------------- maintenance ---------------- */
 export async function sweepSpent(onlyActive = false) {
@@ -1542,5 +1563,47 @@ export async function auditInfo(url) {
   let swaps = [];
   if (m.id != null) { try { swaps = await (await fetch(`${api}/swaps/mint/${encodeURIComponent(String(m.id))}?skip=0&limit=50`)).json(); } catch {} }
   return { ...m, swaps: Array.isArray(swaps) ? swaps : [] };
+}
+// Mint health from MintRadar (mintradar.org), an independent monitor that checks every mint it knows
+// every 5 minutes. Only its stable wallet API is used, and only when the mint's details are opened.
+export const MINTRADAR_API = 'https://mintradar.org/api/v1/wallets/mints/';
+export const MINTRADAR_PAGE = 'https://mintradar.org/mint/';
+const pct = (x) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 && x <= 100 ? Math.round(x * 10) / 10 : null);
+const isoTime = (x) => { const t = typeof x === 'string' ? Date.parse(x) : NaN; return Number.isFinite(t) ? t : null; };
+// what MintRadar said, reduced to what is shown, with every field type-checked (it is a third party)
+export function parseMintRadar(body) {
+  const m = body && typeof body === 'object' ? body.mint : null;
+  if (!m || typeof m !== 'object' || typeof m.url !== 'string') return null;
+  const status = ['online', 'degraded', 'offline', 'archived'].includes(m.status) ? m.status : 'offline';
+  const swaps = Number.isSafeInteger(m.audit?.swaps7d) && m.audit.swaps7d > 0 ? m.audit.swaps7d : 0;
+  const failed = Number.isSafeInteger(m.audit?.attributedFailures) && m.audit.attributedFailures > 0 ? Math.min(m.audit.attributedFailures, swaps) : 0;
+  const h = {
+    status, score: pct(m.score), scoreStale: m.scoreStale === true,
+    uptime7d: pct(m.uptime7dPct), uptime30d: pct(m.uptime30dPct),
+    checked: isoTime(m.lastCheckedAt), downSince: isoTime(m.downSince),
+    swaps, okRate: swaps ? Math.round(((swaps - failed) / swaps) * 100) : null,
+    mintDisabled: m.mintDisabled === true, meltDisabled: m.meltDisabled === true,
+    outdated: m.outdated === true, isTest: m.isTest === true,
+    page: MINTRADAR_PAGE + encodeURIComponent(m.url),
+  };
+  // the same bars as Minibits: 95% uptime (MintRadar's own), 85% swap success over at least 10 swaps
+  /** @type {string[]} */ const warn = [];
+  if (status !== 'online') warn.push(status); // archived, offline or degraded
+  if (status !== 'archived' && h.uptime30d != null && h.uptime30d < 95) warn.push('uptime');
+  if (swaps >= 10 && h.okRate < 85) warn.push('swaps');
+  if (h.mintDisabled) warn.push('mintDisabled');
+  if (h.meltDisabled) warn.push('meltDisabled');
+  if (h.outdated) warn.push('outdated');
+  if (h.isTest) warn.push('test');
+  return { ...h, warn };
+}
+export async function mintHealth(url) {
+  const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 8000);
+  try {
+    const r = await fetch(MINTRADAR_API + encodeURIComponent(url), { headers: { Accept: 'application/json' }, signal: ac.signal, credentials: 'omit', referrerPolicy: 'no-referrer' });
+    if (r.status === 404) return null; // not tracked
+    if (!r.ok) throw new Error('MintRadar error ' + r.status);
+    return parseMintRadar(await r.json());
+  } finally { clearTimeout(timer); }
 }
 export { getEncodedToken };

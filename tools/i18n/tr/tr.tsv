@@ -1157,3 +1157,25 @@
 1156	Gri
 1157	Geri sil
 1158	Cüzdan silinemedi. Diğer sekmeleri kapatıp tekrar dene.
+1159	Sağlık
+1160	MintRadar bu mint’i henüz izlemiyor.
+1161	MintRadar kullanılamıyor: {0}
+1162	Çevrimiçi
+1163	Yavaş ya da kısmen arızalı
+1164	Çevrimdışı
+1165	Kapandı
+1166	MintRadar şu anda bu mint’e ulaşamıyor.
+1167	MintRadar bu mint’i kapanmış olarak gösteriyor.
+1168	Son 30 günün yalnızca %{0}’inde çevrimiçi.
+1169	Bu haftaki test swaplarının yalnızca %{0}’i başarılı oldu.
+1170	Şu anda yeni ecash çıkarmıyor.
+1171	Şu anda ödeme yapmıyor.
+1172	Eski mint yazılımı çalıştırıyor.
+1173	Test mint’i: ecash’i gerçek bitcoin ile karşılanmıyor.
+1174	✓ Sorun görülmedi.
+1175	Çalışma süresi, 30 gün
+1176	Çalışma süresi, 7 gün
+1177	Güvenilirlik puanı
+1178	Test swapları, 7 gün
+1179	Mint sağlığı
+1180	Mint ayrıntılarında bağımsız bir mint izleyicisi olan MintRadar’dan çalışma süresi ve sorunları gösterir.

@@ -26,7 +26,7 @@ export const SETTING_NAMES = {
   fiat: 'Get exchange rate from Coinbase', fiatCur: 'Fiat currency',
   checkIncoming: 'Check incoming invoice', checkStartup: 'Check pending on startup', checkAll: 'Check all invoices', checkSent: 'Check sent ecash',
   websockets: 'Use WebSockets', dleq: 'Include mint signatures', autoPaste: 'Paste ecash automatically', receiveSwaps: 'Receive swaps',
-  auditor: 'Mint auditor', auditorUrl: 'Auditor URL', auditorApi: 'Auditor API URL', multinut: 'Multinut',
+  auditor: 'Mint auditor', mintRadar: 'Mint health', auditorUrl: 'Auditor URL', auditorApi: 'Auditor API URL', multinut: 'Multinut',
   nfcEncoding: 'NFC encoding', nfcQuick: 'Quick access to NFC', p2pkQuick: 'P2PK · Quick access', p2bk: 'Hide the key from the mint (P2BK)',
 };
 
@@ -265,10 +265,11 @@ export function settingsUI(x) {
         ${toggle('t_receiveSwaps', 'Receive swaps', 'Offer to swap ecash from another mint into your active mint when receiving.', st.receiveSwaps)}
         ${FX.isIOS ? '' : toggle('t_autoPaste', 'Paste ecash automatically', 'Fill in a token from your clipboard when you open Receive.', st.autoPaste)}
         ${toggle('t_multinut', 'Multinut', 'Pay one invoice from several mints at once (NUT-15).', st.multinut)}
+        ${toggle('t_mintRadar', 'Mint health', 'Show uptime and problems from MintRadar, an independent mint monitor, in mint details.', st.mintRadar)}
         ${toggle('t_auditor', 'Mint auditor', 'Show reliability data from an independent auditor in mint details.', st.auditor)}
         <label class="lbl" for="au">Auditor URL</label><input id="au" class="field" value="${esc(st.auditorUrl)}">
         <label class="lbl" for="aa">Auditor API URL</label><input id="aa" class="field" value="${esc(st.auditorApi)}">`, (b) => {
-        bindToggles(b, ['receiveSwaps', 'autoPaste', 'multinut', 'auditor']);
+        bindToggles(b, ['receiveSwaps', 'autoPaste', 'multinut', 'auditor', 'mintRadar']);
         $('#au', b).onchange = (e) => {
           const v = e.target.value.trim();
           if (!v) { S.settings.auditorUrl = DEFAULT_SETTINGS.auditorUrl; save(); return; }

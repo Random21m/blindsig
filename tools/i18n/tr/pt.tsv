@@ -1157,3 +1157,25 @@
 1156	Cinza
 1157	Apagar
 1158	Não foi possível apagar a carteira. Feche as outras abas e tente de novo.
+1159	Saúde
+1160	O MintRadar ainda não acompanha este mint.
+1161	MintRadar indisponível: {0}
+1162	Online
+1163	Lento ou com falhas parciais
+1164	Offline
+1165	Encerrado
+1166	O MintRadar não consegue alcançar este mint agora.
+1167	O MintRadar indica que este mint foi encerrado.
+1168	Online só {0}% dos últimos 30 dias.
+1169	Só {0}% dos swaps de teste desta semana deram certo.
+1170	Não está emitindo ecash novo agora.
+1171	Não está fazendo pagamentos agora.
+1172	Usa software de mint desatualizado.
+1173	Mint de teste: o ecash dele não é lastreado em bitcoin real.
+1174	✓ Nenhum problema visto.
+1175	Disponibilidade, 30 dias
+1176	Disponibilidade, 7 dias
+1177	Pontuação de confiabilidade
+1178	Swaps de teste, 7 dias
+1179	Saúde do mint
+1180	Mostra disponibilidade e problemas do MintRadar, um monitor independente de mints, nos detalhes do mint.

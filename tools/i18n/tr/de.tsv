@@ -1157,3 +1157,25 @@
 1156	Grau
 1157	Rücktaste
 1158	Die Wallet konnte nicht gelöscht werden. Schließe andere Tabs und versuche es erneut.
+1159	Zustand
+1160	MintRadar beobachtet diese Mint noch nicht.
+1161	MintRadar nicht verfügbar: {0}
+1162	Online
+1163	Langsam oder teilweise gestört
+1164	Offline
+1165	Eingestellt
+1166	MintRadar erreicht diese Mint gerade nicht.
+1167	MintRadar führt diese Mint als eingestellt.
+1168	Nur {0}% der letzten 30 Tage online.
+1169	Nur {0}% der Test-Swaps dieser Woche haben geklappt.
+1170	Gibt gerade kein neues Ecash aus.
+1171	Zahlt gerade nicht aus.
+1172	Läuft mit veralteter Mint-Software.
+1173	Test-Mint: Ihr Ecash ist nicht durch echte Bitcoin gedeckt.
+1174	✓ Keine Probleme gesehen.
+1175	Verfügbarkeit, 30 Tage
+1176	Verfügbarkeit, 7 Tage
+1177	Zuverlässigkeitswert
+1178	Test-Swaps, 7 Tage
+1179	Mint-Zustand
+1180	Zeigt Verfügbarkeit und Probleme von MintRadar, einem unabhängigen Mint-Monitor, in den Mint-Details.

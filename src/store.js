@@ -2,7 +2,7 @@
 import { serializeProofs, deserializeProofs, sumProofs } from '@cashu/cashu-ts';
 
 export const KEY = 'blindsig.v1';
-export const VERSION = '1.26.4';
+export const VERSION = '1.27.0';
 
 export const DEFAULT_SETTINGS = {
   theme: 'green', // green (the default) | bitcoin | nuts | sky | zap | gray
@@ -27,6 +27,7 @@ export const DEFAULT_SETTINGS = {
   autoPaste: false,
   receiveSwaps: false,
   auditor: true,
+  mintRadar: true,
   auditorApi: 'https://api.audit.8333.space',
   auditorUrl: 'https://audit.8333.space',
   multinut: false,
@@ -98,7 +99,10 @@ export function normalize(s) {
   for (const [id, n] of Object.entries(s.counters)) { if (!Number.isSafeInteger(n) || n < 0) delete s.counters[id]; }
   for (const [k, v] of Object.entries(s.proofs)) { if (!Array.isArray(v)) s.proofs[k] = []; }
   if (typeof s.unit !== 'string' || !/^[a-z0-9_-]{1,16}$/i.test(s.unit)) s.unit = 'sat';
+  const hadRadar = s.settings && typeof s.settings === 'object' && 'mintRadar' in s.settings;
   s.settings = { ...DEFAULT_SETTINGS, ...cleanObj(s.settings) };
+  // someone who had turned the auditor off doesn't get a new outside service switched on for them
+  if (!hadRadar && s.settings.auditor === false) s.settings.mintRadar = false;
   s.settings.theme = normTheme(s.settings.theme);
   if (!FIAT_CURRENCIES.includes(s.settings.fiatCur)) s.settings.fiatCur = DEFAULT_SETTINGS.fiatCur;
   s.settings.auditorUrl = safeCfgUrl(s.settings.auditorUrl, DEFAULT_SETTINGS.auditorUrl);
